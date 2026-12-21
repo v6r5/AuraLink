@@ -100,7 +100,7 @@ AuraLink/
 ├── adapters/auralink-host-adapter/           宿主侧 Node 插件（契约实现）
 │   ├── index.js                          webServer 注册 + 服务注入
 │   ├── lib/handler.js                   端点实现 + 幂等 + 能力表
-│   ├── test/adapter.test.mjs            24 条适配层测试
+│   ├── test/adapter.test.mjs            26 条适配层测试
 │   └── contract/host-adapter-contract.v1.json   冻结契约（副本）
 ├── contract-v1/                         契约本体 + 21 条契约测试 + 假宿主
 ├── docs/                                宪法/决定/SPEC/ADR/运维/缺口文档
@@ -123,8 +123,8 @@ AuraLink/
 | 层 | 手段 | 当前证据 |
 | --- | --- | --- |
 | 契约 | `node --test contract-v1/tests/contract.test.mjs` | 21/21 |
-| 适配层 | `node --test adapters/auralink-host-adapter/test/*.test.mjs` | 24/24 |
-| App | `:app:testDebugUnitTest`（JVM + MockWebServer） | 23/23 |
+| 适配层 | `node --test adapters/auralink-host-adapter/test/*.test.mjs` | 26/26 |
+| App | `:app:testDebugUnitTest`（JVM + MockWebServer） | 27/27 |
 | 构建 | `tools/build-android-local.sh :app:assembleDebug` | BUILD SUCCESSFUL |
 | 真机 | 安装 APK → 连宿主 → 派活/停止 | 待 Shizuku/白名单（见 STATUS） |
 

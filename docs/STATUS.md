@@ -12,7 +12,7 @@ APK：`/sdcard/dsh/dist/AuraLink-0.6.1-debug.apk`（10,201,775 B，sha256 `08df1
 - **v0.2「只读投影」**：收件箱 / 任务列表 / 任务详情（overview + messages / subtasks / outputs），`LoadState` 区分失败与空数据
 - **v0.3「写路径」**：派活 FAB（表单 + 二次确认）、任务动作（停止不可逆提示）、审批同意/拒绝（拒绝必填理由）；`Idempotency-Key` 一次性复用策略、`expectedVersion`、`VERSION_CONFLICT` 提示刷新、能力门禁、成功后重拉（无乐观更新）
 - **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）；Bearer 鉴权 + 版本协商 + 幂等回执 24h
-- **测试**：JVM 23/23、契约 21/21、适配层 24/24
+- **测试**：JVM 27/27、契约 21/21、适配层 26/26
 - **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/plan/tasks/acceptance v0.1–v0.3、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
 - **构建**：本地工具链（JDK 17 + SDK 35 + Gradle 8.9 + qemu aapt2）可产 debug/release；CI（契约测试 + 单测 + APK）/ Release（tag 触发、签名可选、SHA256）
 
@@ -28,8 +28,8 @@ APK：`/sdcard/dsh/dist/AuraLink-0.6.1-debug.apk`（10,201,775 B，sha256 `08df1
 - 工程镜像：`/sdcard/dsh/AuraLink`（122 文件，逐文件哈希一致）；`tools/sync-shared.sh pull` 可一步恢复
 - 共享存储构建已验证：`--src /sdcard/dsh/AuraLink :app:assembleDebug` → BUILD SUCCESSFUL 14s，产物 `AuraLink-0.6.1-debug.apk`（sha256 `08df1b12…e5c9`）
 - 全量复验（2026-12-22）：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL 20s；JVM 27/27、契约 21/21、适配层 26/26
-- 镜像一致性（2026-12-22）：手机侧镜像已由旧名 `AuraLink` 改为 `AuraLink`，`tools/sync-shared.sh diff` → 一致（122 个文件）；顺带修掉该脚本 diff 误把 `.git` 算作差异的问题
-- GitHub（2026-12-22）：远端已修正为 `https://github.com/v6r5/AuraLink.git`（原 `AuraLink` 大小写不符，301/认证失败）；仓库私有且为空；**当前 PAT 只有 metadata 读权限**，`git push` 返回 403（缺 Contents: RW）
+- 镜像一致性（2026-12-22）：手机侧镜像目录随仓库一并更名为 `/sdcard/dsh/AuraLink`，`tools/sync-shared.sh diff` → 一致（122 个文件）；顺带修掉该脚本 diff 误把 `.git` 算作差异的问题
+- GitHub（2026-12-22）：远端 `https://github.com/v6r5/AuraLink.git`；PAT 具备 Contents: RW（`perms.push=true`，此前 403 已解决）；`main` 已推送并建立跟踪，本地 HEAD 与远端同为 `d6f7d6f`
 
 ## 等待用户
 

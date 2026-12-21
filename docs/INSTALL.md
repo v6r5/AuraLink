@@ -47,7 +47,7 @@ cd /root/工作台app开发/AuraLink
 node --test contract-v1/tests/contract.test.mjs
 ```
 
-**适配层测试**（24 条）：
+**适配层测试**（26 条）：
 
 ```bash
 node --test adapters/auralink-host-adapter/test/*.test.mjs
