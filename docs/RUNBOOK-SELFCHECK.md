@@ -104,7 +104,7 @@ tools/sync-shared.sh diff
 tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug
 ```
 
-工程长期躺在 `/sdcard/dsh/aura-link`；`/root` 与 `/workspace` 都属于容器私有盘，重建即丢。
+工程长期躺在 `/sdcard/dsh/AuraLink`；`/root` 与 `/workspace` 都属于容器私有盘，重建即丢。
 
 ### 快速判定口诀
 

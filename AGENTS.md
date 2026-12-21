@@ -1,4 +1,4 @@
-# AGENTS.md — aura-link
+# AGENTS.md — AuraLink
 
 给在这个仓库里干活的 AI 与协作者的规则。
 

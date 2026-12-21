@@ -37,7 +37,7 @@
 | A7 | 明文 http 仅允许 `127.0.0.1` / `localhost`；其他主机必须 https | D2 远程强制 TLS | 宿主提供局域网明文方案且用户书面同意 |
 | A8 | 设备 token 存本机私有 SharedPreferences（`MODE_PRIVATE`），不写日志；迁移到 Android Keystore 列入 v0.2 | 先跑通；隐私边界不变 | v0.2 完成 Keystore 迁移 |
 | A9 | 仓库先 **private**，许可待定；分发只走 GitHub Releases | PREP §E；用户未指定许可 | 用户指定 LICENSE / 公开仓库 |
-| A10 | 仓库名暂定 `aura-link`（由用户创建并告知 owner） | 与工作目录一致 | 用户指定其他名字 |
+| A10 | 仓库名暂定 `AuraLink`（由用户创建并告知 owner） | 与工作目录一致 | 用户指定其他名字 |
 | A11 | v0.1 只读 `/meta`、`/health`，不做任何业务数据与写路径 | 最小竖切片；避免在能力未验证时做假功能 | v0.2 规格增补 |
 | A12 | 连接信息（URL/token/hostId/hostName）持久化；启动自动重连；失败显示主机不可达并允许重试/换主机 | G4：断网首启不崩 | — |
 | A13 | 宿主适配层首个实现只做 `/meta` + `/health`；其余能力在 `/meta` 标 `unavailable/UNSUPPORTED`，不应答假数据 | 让 v0.1 能连真实 DSH；诚实边界 | 逐个端点实现后按 minor 追加 |

@@ -5,7 +5,7 @@
 - [x] T3 ViewModel：`LoadState`、Tab 按需加载、能力门禁、加载更多、详情开关
 - [x] T4 UI：收件箱（分类/条目/不可用原因）、任务（列表/空态/加载更多）、任务详情（overview + 3 块）、错误重试
 - [x] T5 单测 +5：收件箱分类、任务分页、详情块、taskId 编码、503 能力不可用（共 18 条通过）
-- [x] T6 本地构建 v0.2.0 debug APK（sha256 `c414329c…4b11`，`/sdcard/dsh/dist/aura-link-0.2.0-debug.apk`）
+- [x] T6 本地构建 v0.2.0 debug APK（sha256 `c414329c…4b11`，`/sdcard/dsh/dist/AuraLink-0.2.0-debug.apk`）
 - [ ] T7 真机验证 AC-1…AC-6（等用户安装 APK / 启动 Shizuku 与白名单）
 - [x] T8a 适配层实现 `/tasks`、`/tasks/{taskId}`（会话映射，见 `docs/SPEC-adapter-v0.2.md`；单测 16/16）
 - [ ] T8b 适配层实现 `/inbox`（待确定审批/门禁数据源）

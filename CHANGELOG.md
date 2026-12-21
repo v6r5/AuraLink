@@ -6,11 +6,13 @@
 
 ### Docs
 - README 版本状态对齐 v0.6.1：前端承载由「三模式」更正为「双模式（原生 / DSH 原生 Web）」，移除已下线的独立 SPA 描述，补齐 v0.4–v0.6 能力清单
+- `docs/STATUS.md` 补 2026-12-22 复验证据（构建 20s；JVM 27/27、契约 21/21、适配层 26/26；镜像 122 文件哈希一致）与 GitHub 远端修正记录（`v6r5/AuraLink`）
 
 ### Tooling
 - `tools/build-android-local.sh` 支持 `--src <共享存储目录>`：先同步到 `/root/.dsh-build` 再构建，产物按 `aapt2` 版本号命名回拷 `--out`（默认 `/sdcard/dsh/dist`）并写 `.sha256`；修复 versionName 自带 `-debug` 导致的 `-debug-debug` 重名
-- 新增 `tools/sync-shared.sh push|pull|diff`：容器工程 ↔ `/sdcard/dsh/aura-link` 备份与恢复（pull 时旧目录改名 `.bak-<时间戳>`），diff 为逐文件哈希
+- 新增 `tools/sync-shared.sh push|pull|diff`：容器工程 ↔ `/sdcard/dsh/AuraLink` 备份与恢复（pull 时旧目录改名 `.bak-<时间戳>`），diff 为逐文件哈希
 - 文档：`INSTALL.md` 增加「从共享存储构建」、`RUNBOOK-SELFCHECK.md` 增加「工程恢复」步骤
+- `tools/sync-shared.sh diff` 修正误报：比较时排除 `.git`，与 `push` 的排除集合对齐（此前因镜像不含 `.git` 而恒报差异）
 
 ## [0.6.1] - 2026-12-22
 

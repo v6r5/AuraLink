@@ -11,7 +11,7 @@
 #
 # 选项：
 #   --repo DIR     容器内工程目录（默认：本脚本所在仓库）
-#   --shared DIR   共享存储镜像目录（默认 /sdcard/dsh/aura-link）
+#   --shared DIR   共享存储镜像目录（默认 /sdcard/dsh/AuraLink）
 #   --src DIR      push 时作为源覆盖 --repo
 set -euo pipefail
 
@@ -19,7 +19,7 @@ EXCLUDES=(--exclude=.gradle --exclude=build --exclude=.kotlin --exclude=.cxx --e
 
 SCRIPT_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REPO="$SCRIPT_ROOT"
-SHARED=/sdcard/dsh/aura-link
+SHARED=/sdcard/dsh/AuraLink
 
 ACTION="${1:-}"; shift || true
 while [ $# -gt 0 ]; do
@@ -59,7 +59,7 @@ case "$ACTION" in
         ;;
     diff)
         [ -d "$REPO" ] && [ -d "$SHARED" ] || { echo "两边的目录都要存在" >&2; exit 1; }
-        (cd "$REPO" && find . -path ./.gradle -prune -o -path ./build -prune -o -path ./app/build -prune -o -path ./.kotlin -prune -o -type f -print0 \
+        (cd "$REPO" && find . -path ./.git -prune -o -path ./.gradle -prune -o -path ./build -prune -o -path ./app/build -prune -o -path ./.kotlin -prune -o -type f -print0 \
             | xargs -0 sha256sum | sed 's|  \./|  |' | sort -k2) > /tmp/sync-a.sum
         (cd "$SHARED" && find . -type f -print0 | xargs -0 sha256sum | sed 's|  \./|  |' | sort -k2) > /tmp/sync-b.sum
         if diff -q /tmp/sync-a.sum /tmp/sync-b.sum >/dev/null; then

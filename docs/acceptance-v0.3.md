@@ -17,7 +17,7 @@
 
 - JVM 单测：**23/23**（HostUrlTest 4 + HostApiTest 19），`--rerun-tasks` 全量重跑，41 个任务 executed，BUILD SUCCESSFUL 53s
 - Node 测试：契约 **21/21** + 适配层 **24/24** = 45/45
-- APK：`/sdcard/dsh/dist/aura-link-0.3.0-debug.apk`
+- APK：`/sdcard/dsh/dist/AuraLink-0.3.0-debug.apk`
   - 10,152,623 字节
   - sha256 `820e2b6b445eac765a55dcaed0c2d67bfa3ba4fec404c9de50ef3229ef7c851e`
   - versionCode 3 / versionName `0.3.0`（debug 后缀 `-debug`）

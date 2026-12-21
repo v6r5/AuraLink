@@ -1,6 +1,6 @@
 # 远程多实例与安全 · 能力缺口（G-20 … G-33）
 
-> 2026-12-21 · 范围：`aura-link` v0.3 之后的**远程连接、密钥、审计与授权**能力。
+> 2026-12-21 · 范围：`AuraLink` v0.3 之后的**远程连接、密钥、审计与授权**能力。
 > 依据：`docs/DECISIONS.md`（A6/A7/A8/A12/A14/A19/A20/O3/O6/O7）、`docs/DEPLOYMENT-GUIDE.md` §4/§6、`contract-v1/host-adapter-contract.v1.json`（v1.0，47 端点）。
 > 本文只做能力画像与实现路线，**不是操作手册**。
 

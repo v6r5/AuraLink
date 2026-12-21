@@ -78,7 +78,7 @@
 ## 4. 项目文件结构
 
 ```
-aura-link/
+AuraLink/
 ├── app/                                  Android 应用
 │   ├── build.gradle.kts                  版本号/签名/依赖
 │   └── src/

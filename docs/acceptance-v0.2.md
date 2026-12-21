@@ -17,5 +17,5 @@
 
 - JVM 单测：18/18（HostUrlTest 4 + HostApiTest 14）
 - Node 测试：契约 21 + 适配层 10 = 31/31
-- APK：`/sdcard/dsh/dist/aura-link-0.2.0-debug.apk`（versionCode 2 / versionName 0.2.0-debug）
+- APK：`/sdcard/dsh/dist/AuraLink-0.2.0-debug.apk`（versionCode 2 / versionName 0.2.0-debug）
 - 真机安装仍未完成（Shizuku 未启动、白名单为空）

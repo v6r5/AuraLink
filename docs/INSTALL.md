@@ -30,7 +30,7 @@ node --version                                             # v24.22.3
 
 ## 2. 拿到代码
 
-仓库根目录为 `aura-link/`，当前工作副本在 `/root/工作台app开发/aura-link`。
+仓库根目录为 `AuraLink/`，当前工作副本在 `/root/工作台app开发/AuraLink`。
 目录职责：`app/` 原生 Compose 界面与契约客户端；`adapters/auralink-host-adapter/` 宿主侧 Node 插件；`contract-v1/` 契约、假宿主与测试；`docs/` 规格与运维文档；`tools/` 构建与推送脚本；`templates/sdd/` SDD 模板；`.github/workflows/` CI 与 Release。完整文件树见 [ARCHITECTURE.md](ARCHITECTURE.md) §4，此处不重复。
 
 ## 3. 本地构建
@@ -38,7 +38,7 @@ node --version                                             # v24.22.3
 以下命令都在仓库根目录执行：
 
 ```bash
-cd /root/工作台app开发/aura-link
+cd /root/工作台app开发/AuraLink
 ```
 
 **契约测试**（21 条，只需 Node）：
@@ -75,11 +75,11 @@ x86_64 主机不需要 qemu 包装，直接用 SDK build-tools 35.0.0 里的 `aa
 
 ## 3.5 从共享存储构建（工程丢了也能救）
 
-容器 `/root` 会在「深度修复 / 容器重建 / 清 App 数据」后重置，所以工程镜像在 `/sdcard/dsh/aura-link`（共享存储，不会丢）。
+容器 `/root` 会在「深度修复 / 容器重建 / 清 App 数据」后重置，所以工程镜像在 `/sdcard/dsh/AuraLink`（共享存储，不会丢）。
 
 ```bash
 # 直接把共享存储上的源码拿去构建：先同步到容器内构建缓存，产物回拷 /sdcard/dsh/dist
-tools/build-android-local.sh --src /sdcard/dsh/aura-link --out /sdcard/dsh/dist :app:assembleDebug
+tools/build-android-local.sh --src /sdcard/dsh/AuraLink --out /sdcard/dsh/dist :app:assembleDebug
 
 # 备份 / 恢复 / 校验
 tools/sync-shared.sh push     # 容器工程 → 共享存储

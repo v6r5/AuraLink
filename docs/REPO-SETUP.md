@@ -6,7 +6,7 @@
 
 | 候选 | 说明 | 现状 |
 | --- | --- | --- |
-| **`aura-link`（当前）** | 与工作目录、文档、包名一致 | ✅ 已在用；改名只动仓库名，不动 `applicationId dev.auralink` |
+| **`AuraLink`（当前）** | 与工作目录、文档、包名一致 | ✅ 已在用；改名只动仓库名，不动 `applicationId dev.auralink` |
 | `dsh-mobile-box`（你推荐） | 更强调"手机上的 DSH 盒子" | 需要同步改 README/文档引用（约 10 处），包名保持不变 |
 | `dsh-android-probe` / `deepseek-harness-mobile` | 同上 | 同上 |
 

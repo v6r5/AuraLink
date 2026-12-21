@@ -1,4 +1,4 @@
-# AuraLink（aura-link）
+# AuraLink
 
 一个新的 DSH 客户端 Android App：原生 Compose 壳，只经 GitHub Releases 分发。
 
@@ -62,7 +62,7 @@ tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug
 
 ```bash
 tools/sync-shared.sh push|pull|diff
-tools/build-android-local.sh --src /sdcard/dsh/aura-link :app:assembleDebug
+tools/build-android-local.sh --src /sdcard/dsh/AuraLink :app:assembleDebug
 ```
 
 本地验证契约测试（只需 Node ≥ 22）：

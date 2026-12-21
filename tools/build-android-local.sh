@@ -8,7 +8,7 @@
 #   tools/build-android-local.sh :app:assembleDebug
 #       原地构建（默认）：源就在本仓库，产物在 app/build/outputs/apk/。
 #
-#   tools/build-android-local.sh --src /sdcard/dsh/aura-link :app:assembleDebug
+#   tools/build-android-local.sh --src /sdcard/dsh/AuraLink :app:assembleDebug
 #       源在共享存储（容器重置不丢），先同步到容器内构建缓存再构建；
 #       产物自动回拷到 --out（默认 /sdcard/dsh/dist）并写 .sha256。
 #
@@ -83,7 +83,7 @@ if [ -n "$SRC_DIR" ]; then
         echo "不是 Gradle 工程（缺 settings.gradle.kts）：$SRC_DIR" >&2
         exit 1
     fi
-    BUILD_ROOT=${DSH_BUILD_ROOT:-/root/.dsh-build/aura-link}
+    BUILD_ROOT=${DSH_BUILD_ROOT:-/root/.dsh-build/AuraLink}
     mkdir -p "$BUILD_ROOT"
     echo "== 同步源码 =="
     echo "   源  : $SRC_DIR"
@@ -126,9 +126,9 @@ if [ -n "$SRC_DIR" ] && [ "$COPY_OUT" = "1" ]; then
         variant=$(basename "$(dirname "$apk")")
         # versionName 自带的 -debug 后缀不要重复拼接
         case "$version" in
-            "") name="aura-link-$variant.apk" ;;
-            *-"$variant") name="aura-link-$version.apk" ;;
-            *) name="aura-link-$version-$variant.apk" ;;
+            "") name="AuraLink-$variant.apk" ;;
+            *-"$variant") name="AuraLink-$version.apk" ;;
+            *) name="AuraLink-$version-$variant.apk" ;;
         esac
         cp -f "$apk" "$OUT_DIR/$name"
         (cd "$OUT_DIR" && sha256sum "$name" > "$name.sha256")

@@ -15,5 +15,5 @@
 +
 +- 构建：`tools/build-android-local.sh :app:assembleDebug` → BUILD SUCCESSFUL（8 tasks executed）
 +- 测试：JVM 23/23（HostApiTest 19 + HostUrlTest 4）、契约 21/21、适配层 24/24
-+- APK：`/sdcard/dsh/dist/aura-link-0.4.0-debug.apk`，versionCode 4 / versionName `0.4.0-debug`
++- APK：`/sdcard/dsh/dist/AuraLink-0.4.0-debug.apk`，versionCode 4 / versionName `0.4.0-debug`
 +- 真机：Shizuku 未启动、手机控制白名单为空 → 未安装验证

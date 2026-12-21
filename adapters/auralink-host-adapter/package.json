@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "DSH 宿主适配层 v1 最小实现：提供 /meta 与 /health，供 aura-link 客户端连接。",
+  "description": "DSH 宿主适配层 v1 最小实现：提供 /meta 与 /health，供 AuraLink 客户端连接。",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",

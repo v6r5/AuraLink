@@ -22,8 +22,8 @@
 - APK 产物：本地已产出 `app/build/outputs/apk/debug/app-debug.apk`（10,070,645 字节，SHA-256 `e0bddce324a4d059dcca573cb4861a824c6345863716154e9447c208c471a725`）
   - 包名 `dev.auralink.debug`，versionName `0.1.0-debug`，minSdk 26 / targetSdk 35，debug 签名（APK Signature Scheme v2 校验通过）
   - 构建方式：`tools/build-android-local.sh :app:assembleDebug`；aapt2 用 qemu-x86_64 + x86_64 sysroot 执行
-  - 已复制到 `/sdcard/dsh/dist/aura-link-0.1.0-debug.apk`（附 `.sha256`），待真机安装
-- Release 产物：本地已产出 `app/build/outputs/apk/release/app-release.apk`（6,924,635 字节，SHA-256 `8894c9f73b5acff8d2957d00d20f4fdf94a6185ccff58dd5d1537b7ace5d77ef`），**debug 证书签名**（`CN=Android Debug`），仅供内测；副本 `/sdcard/dsh/dist/aura-link-0.1.0-release-debugsigned.apk`
+  - 已复制到 `/sdcard/dsh/dist/AuraLink-0.1.0-debug.apk`（附 `.sha256`），待真机安装
+- Release 产物：本地已产出 `app/build/outputs/apk/release/app-release.apk`（6,924,635 字节，SHA-256 `8894c9f73b5acff8d2957d00d20f4fdf94a6185ccff58dd5d1537b7ace5d77ef`），**debug 证书签名**（`CN=Android Debug`），仅供内测；副本 `/sdcard/dsh/dist/AuraLink-0.1.0-release-debugsigned.apk`
 - 真机安装未完成：`phone_sh` 不可用（Shizuku 未启动）、白名单为空
 
 ## G4 判据对照
