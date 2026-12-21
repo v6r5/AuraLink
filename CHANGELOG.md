@@ -1,0 +1,133 @@
+# Changelog
+
+格式参考 Keep a Changelog；版本号用 SemVer。
+
+## [Unreleased]
+
+### Docs
+- README 版本状态对齐 v0.6.1：前端承载由「三模式」更正为「双模式（原生 / DSH 原生 Web）」，移除已下线的独立 SPA 描述，补齐 v0.4–v0.6 能力清单
+
+### Tooling
+- `tools/build-android-local.sh` 支持 `--src <共享存储目录>`：先同步到 `/root/.dsh-build` 再构建，产物按 `aapt2` 版本号命名回拷 `--out`（默认 `/sdcard/dsh/dist`）并写 `.sha256`；修复 versionName 自带 `-debug` 导致的 `-debug-debug` 重名
+- 新增 `tools/sync-shared.sh push|pull|diff`：容器工程 ↔ `/sdcard/dsh/aura-link` 备份与恢复（pull 时旧目录改名 `.bak-<时间戳>`），diff 为逐文件哈希
+- 文档：`INSTALL.md` 增加「从共享存储构建」、`RUNBOOK-SELFCHECK.md` 增加「工程恢复」步骤
+
+## [0.6.1] - 2026-12-22
+
+### Changed
+- **前端模式收窄为两种**（用户要求）：「原生界面（默认）」+「DSH 原生 Web」；**移除独立 SPA 模式**与其地址输入
+- 旧版本存过 `front_mode="spa"` 的偏好自动回落为原生界面（无迁移脚本、无脏状态）
+- `UiPrefs` 去掉 `spaUrl` 读写；`MainActivity` 分支简化为二选一；文案同步（「宿主 Web」→「DSH 原生 Web」）
+- 文档同步：[UI-SCHEME](docs/UI-SCHEME.md)、[ADR 0005](docs/adr/0005-webview-frontend-modes.md)、[OPEN-QUESTIONS](docs/OPEN-QUESTIONS.md) Q1
+
+### Notes
+- 自定义前端改走宿主侧（见 `CUSTOM-FRONTEND.md`），App 不再承载第三方 SPA
+
+## [0.6.0] - 2026-12-22
+
+### Added
+- **自研对话面板**（原生）：任务详情「对话（自研面板）」可对当前任务追加消息，带幂等键、失败保留同键重试
+- **契约 minor 扩展** `POST /tasks/{taskId}/messages`（适配层已实现：write 作用域 + 幂等 + 字段白名单 + text 1–4000 + 会话存在性 + `sessionController.prompt`），新增 2 条适配层测试（共 26/26）
+- `HostApi.sendMessage()` / `postRaw()`（后者供待发队列重放）
+- **断网入队**：派活/任务动作/审批/对话在网络失败时写入本地 `outbox`，UI 明示「已加入待发队列（未生效）」
+- 文档：[UI-SCHEME](docs/UI-SCHEME.md)（原生壳 + 网页双模式 + 自研对话面板）、SPEC/acceptance v0.6
+
+### Notes
+- 待发队列**自动重放尚未接**（只入队）；`flushOutbox` 留待下一轮
+- 对话面板暂无流式输出（需 `/events` 或 SSE，G-46）
+
+## [0.5.0] - 2026-12-22
+
+### Added
+- **前端承载三模式**（用户拍板 Q1-B，ADR 0005，部分取代 D7）：「原生界面（默认）/ 宿主原生 Web / 独立 SPA」，入口在「我的 → 界面承载」
+- `WebScreen`：系统 WebView 全屏承载，顶部「返回原生 / 重新加载」，主文档失败显示错误页；不注册 JS 接口、不注入 token、`allowFileAccess=false`、地址复用 `HostUrl` 规则
+- `UiPrefs`：只存 UI 偏好（front_mode / spa_url）
+- **前台健康探测**（G-21）：`HealthProbe`（指数退避 60s→5min，连续 3 次失败判离线）+ 成功恢复时识别；离线时顶部横幅提示，探活只在页面可见时跑（不做后台轮询）
+- **实例徽标**：本机回环显示「本机」，其余「远程」（G-23）
+- 4 条新单测（退避/封顶、离线阈值与恢复、reset、回环判定与徽标），JVM 单测共 27 条
+
+### Changed
+- 版本号 0.4.0 → 0.5.0（versionCode 4 → 5）
+- D7 标记「已部分撤销」；决定表追加 A24；OPEN-QUESTIONS Q1 标记已拍板
+
+## [0.4.0] - 2026-12-22
+
+### Added
+- **多主机**：SQLite `hosts` 表（分组/网络标签/最近状态），「我的」Tab 列出已保存主机并可一键切换（`switchHost`），当前主机有「当前」标记
+- **本地审计**：连接成功/失败写入 `audit` 表（不含 token、提示词截断），供后续审计面板使用
+- **断网写队列基础**：`outbox` 表（幂等键唯一 + 指数退避 + 只有 pending 会重试）
+- **旧数据迁移**：v0.1–v0.3 的 SharedPreferences 连接信息首次启动自动迁入 `hosts`
+- 文档四件套：[ARCHITECTURE](docs/ARCHITECTURE.md)（需求/架构/选型/文件结构）、[DATA-MODEL](docs/DATA-MODEL.md)（SQLite Schema）、[API-DESIGN](docs/API-DESIGN.md)（47 端点/鉴权/幂等/错误码）、[INSTALL](docs/INSTALL.md)（构建与安装）
+- [OPEN-QUESTIONS](docs/OPEN-QUESTIONS.md)（待拍板 15 项，每条带默认值）、[REPO-SETUP](docs/REPO-SETUP.md)（仓库命名/分支/发布/合规）
+
+### Changed
+- 版本号 0.3.0 → 0.4.0（versionCode 3 → 4）
+- `.gitignore` 补 `rootfs/`、`local.env`、`token.txt`、`*.apk`、`*.aab` 兜底
+
+### Notes
+- 主机切换不做多连接并行（A23）；token 仍明文入库，Keystore 迁移未做（G-24）
+
+## [0.3.0] - 2026-12-21
+
+### Added
+- 写路径（App）：派活 FAB + 表单 + 二次确认；任务动作（暂停/继续/停止，停止不可逆提示）；审批同意/拒绝（拒绝必填理由）
+- `HostApi`：`dispatch()` / `taskAction()` / `approvalDecision()`，统一 `post()` 携带 `Idempotency-Key`；`DispatchResult` / `TaskActionResult` / `ApprovalResult`
+- 一次性幂等键：失败复用同键重试、成功后换新键；能力非 ready 时按钮置灰且不发请求；写成功后重新拉取受影响数据（不做乐观更新）
+- 5 条写路径单测（409 幂等冲突、VERSION_CONFLICT、expectedVersion、拒绝理由），JVM 单测共 23 条
+
+### Adapter
+- `POST /dispatch`：校验幂等键 → `sessionController.create()` → `prompt(mode='queue')` → 201 `{taskId}`
+- `POST /tasks/{id}/actions`：只实现 `stop`（`sessionController.cancel()`），`pause`/`resume` 如实 503 `UNSUPPORTED`
+- 幂等回执进程内 24h 窗口：同键同体重放附 `Idempotency-Replayed: true`，同键异体 409 `IDEMPOTENCY_KEY_REUSED`
+- `/meta` 按依赖动态声明 `dispatch` ready+writable 与 `tasks` writable；适配层测试 24/24
+
+### Docs
+- `docs/tasks-v0.3.md`、`docs/acceptance-v0.3.md`、`docs/SPEC-adapter-v0.3.md`
+- `docs/adr/0004-events-channel-cursor-over-websocket.md`：事件走游标 `GET /events`，v0.3 不引入 WebSocket
+- `docs/DEPLOYMENT-GUIDE.md`：手机端部署与运维指南（安装/权限、沙箱部署、远程配对、保活、安全、日常运维、两套形态边界）
+- `docs/UPGRADE-GUIDE.md`：三条升级线（App / 三层运行环境 / 远程插件）+ 备份与回滚
+- `docs/MAINTENANCE-CHECKLIST.md`：月度维护清单与验收标准
+- `docs/GAP-BACKLOG.md` + `docs/gaps/01–04`：缺口总表（G-01…G-49，C/D/B/A 分类，跨册 P0、路线图、契约 minor 清单、不可解清单）
+- `docs/RUNBOOK-SELFCHECK.md` + `tools/auralink-selfcheck*.sh`：自检与兜底链（只读自检、可疑 patch 只改名不删除）
+- `docs/CUSTOM-FRONTEND.md`：自定义宿主前端三条路线 + 独立 SPA 维护分工（DSH 侧/前端侧分开管）
+- `docs/PRODUCT-PAGES.md`：六页页面清单归属（原生可做/需宿主/D7 WebView 分叉），含「我的」Tab 原生补强方案
+- 决定表追加 A18–A20、开放项 O6–O8
+
+### Notes
+- 审批与收件箱在宿主侧仍无数据源，UI 只显示原因码（不伪造队列）
+- 事件实时推送不在本版：按 A19 用游标拉取 + 刷新入口
+## [0.2.0] - 2026-12-21
+
+### Added
+- 只读投影：收件箱 Tab（分类 + 条目 + 不可用原因）、任务 Tab（列表 + 空态语义 + `nextCursor` 加载更多）
+- 任务详情：overview + messages / subtasks / outputs，按块展示 availability 与原因码
+- `/meta` 能力门禁：能力非 ready 时不发请求，直接显示原因
+- `HostApi` 新增 `fetchInbox()` / `fetchTasks(cursor)` / `fetchTask(id)` 与容错解析；`LoadState` 区分 Idle/Loading/Ready/Failed
+- 5 条新单测（收件箱分类、任务分页、详情块、taskId 编码、503 能力不可用）；JVM 单测共 18 条
+- 文档：`docs/SPEC-v0.2.md`、`docs/plan-v0.2.md`
+
+### Adapter
+- 适配层 `/tasks`、`/tasks/{id}`：基于 DSH `sessionQuery` 把会话映射为任务；`/meta` 动态标记 tasks ready（只读）；`/inbox` 仍 503 UNSUPPORTED；新增 6 条测试（共 16 条通过）
+### Notes
+- 仍只读、只发 GET；写路径不在本版
+- 适配层 v0.1 尚未实现 `/inbox`、`/tasks`（返回 503 UNSUPPORTED），需宿主侧后续补齐
+
+### Added
+- 宿主适配层 `adapters/auralink-host-adapter/`（DSH 插件，`/meta` + `/health` + 鉴权 + 版本协商；未实现端点 503）
+- 本地联调假宿主固定端口脚本 `tools/dev-mock-host.mjs`
+- 本地验证：`compileDebugKotlin` 通过、JVM 单测 13/13、适配层单测 10/10
+- 本地 APK 构建打通：`tools/build-android-local.sh`（qemu-x86_64 运行 Google x86_64 aapt2），`assembleDebug` 产出 `dev.auralink.debug` APK
+- 本地 `assembleRelease` 通过（lintVital + 打包），产出 debug 证书签名的内测 release APK（6.92 MB），副本在 `/sdcard/dsh/dist/`
+
+### Fixed
+- `HostMeta` / `HostHealth` 补上 `availability`，修复 HomeScreen 编译错误
+
+## [0.1.0] - 2026-12-21
+
+### Added
+- 原生 Compose 壳：连接页 + 三 Tab 工作台壳（收件箱 / 任务 / 我的）
+- 宿主连接：`/host-adapter/v1` 的 `GET /meta`、`GET /health`
+- 连接信息本地持久化、启动自动重连、失败可重试 / 更换主机
+- 能力表与降级原因展示；不可用能力明确标注
+- 契约 v1 测试与假宿主纳入 CI；单元测试覆盖 URL 校验与响应解析
+- GitHub Actions：CI（契约测试 + 单测 + debug APK）、Release（tag 触发，签名可选）

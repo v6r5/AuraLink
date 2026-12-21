@@ -1,0 +1,33 @@
+# Gradle / Android
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.cxx/
+captures/
+
+# 签名与密钥
+*.keystore
+*.jks
+*.p12
+.env
+secrets/
+.secrets/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+
+# 大镜像与本地私有文件（DSHBox 口径才会出现，占位防误提交）
+rootfs/
+local.env
+token.txt
+
+# 打包产物兜底（正常产物在 build/ 下）
+*.apk
+*.aab

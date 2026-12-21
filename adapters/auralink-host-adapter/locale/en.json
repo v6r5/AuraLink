@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Host Adapter",
+    "description": "Exposes the /host-adapter/v1 host-adapter endpoints (currently /meta and /health) for the AuraLink mobile client, with per-device Bearer tokens.",
+    "detail": "docs/DETAIL.md"
+  }
+}

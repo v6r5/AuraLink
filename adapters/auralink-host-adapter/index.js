@@ -1,0 +1,59 @@
+import { readFileSync } from 'node:fs';
+import { createAdapterHandler } from './lib/handler.js';
+
+export const inject = ['webServer', 'sessionQuery'];
+
+const ownPackage = JSON.parse(
+    readFileSync(new URL('./package.json', import.meta.url), 'utf8')
+);
+
+function detectDshVersion() {
+    const installDir = process.env.DSH_INSTALL_DIR;
+    if (!installDir) return 'unknown';
+    try {
+        const pkg = JSON.parse(readFileSync(`${installDir}/package.json`, 'utf8'));
+        return typeof pkg.version === 'string' ? pkg.version : 'unknown';
+    } catch {
+        return 'unknown';
+    }
+}
+
+/**
+ * 在 DSH webServer 上挂载 /host-adapter/v1。
+ * 当前版本只实现 /meta 与 /health；业务端点按契约返回 503 CAPABILITY_UNAVAILABLE（UNSUPPORTED）。
+ */
+export function apply(ctx, config = {}) {
+    const tokens = Array.isArray(config.tokens)
+        ? config.tokens.map((entry) => ({ token: entry?.token, scope: entry?.scope }))
+        : [];
+    if (process.env.DSH_HOST_ADAPTER_TOKEN) {
+        tokens.push({
+            token: process.env.DSH_HOST_ADAPTER_TOKEN,
+            scope: process.env.DSH_HOST_ADAPTER_SCOPE || 'read'
+        });
+    }
+
+    const handler = createAdapterHandler({
+        hostId: config.hostId || 'dsh-local',
+        hostKind: config.hostKind || 'phone',
+        hostName: config.hostName || 'DSH 本机宿主',
+        dshVersion: detectDshVersion(),
+        adapterVersion: ownPackage.version,
+        tokens,
+        services: {
+            sessionQuery: ctx.sessionQuery,
+            // 写路径：派活 = 建会话 + 投提示词；停止 = 取消当前回合。
+            sessionController: typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
+        }
+    });
+
+    ctx.effect(() =>
+        ctx.webServer.register({
+            kind: 'prefix',
+            path: '/host-adapter/v1',
+            // 通道鉴权由适配层自己校验 Bearer 设备 token；不走 DSH Web 的 cookie 会话。
+            auth: 'anonymous',
+            handler
+        })
+    );
+}

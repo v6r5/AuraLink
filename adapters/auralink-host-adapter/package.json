@@ -1,0 +1,33 @@
+{
+  "name": "@local/auralink-host-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DSH 宿主适配层 v1 最小实现：提供 /meta 与 /health，供 aura-link 客户端连接。",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "contract",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

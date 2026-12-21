@@ -1,0 +1,183 @@
+import http from 'node:http';
+import {
+  spec, base, errorRes, metaReady, healthOk, inboxPartial, tasksLiveEmpty,
+  taskDetailPartial, operationsSucceeded, approvalsUnavailableError,
+  versionUnsupportedError, notFoundError, conflictError, unsupportedFieldError,
+  vibecodingTemplates
+} from '../fixtures/fake-responses.mjs';
+
+export const READ_TOKEN = 'fake-read-token';
+export const WRITE_TOKEN = 'fake-write-token';
+const PREFIX = '/host-adapter/v1';
+const UNSUPPORTED_DISPATCH_FIELDS = ['collaboration', 'budget', 'approval'];
+
+function send(res, status, payload, headers = {}){
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'x-contract-version': spec.version,
+    'cache-control': 'no-store',
+    ...headers
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function sendError(res, status, code, message, details){
+  send(res, status, errorRes(code, message, details));
+}
+
+async function readJson(req){
+  let raw = '';
+  for await (const chunk of req) raw += chunk;
+  if(!raw.trim()) return { body: null };
+  try { return { body: JSON.parse(raw) }; }
+  catch { return { error: true }; }
+}
+
+function bearer(req){
+  const h = req.headers.authorization || '';
+  const m = /^Bearer\s+(.+)$/.exec(h);
+  return m ? m[1] : null;
+}
+
+function bodyHash(body){
+  return JSON.stringify(body ?? null);
+}
+
+function idempotent(store, req, method, path, body){
+  const key = req.headers['idempotency-key'];
+  if(typeof key !== 'string' || !key.trim()){
+    return { error: { status: 400, payload: errorRes('VALIDATION_FAILED', '写操作缺少 Idempotency-Key', { reason: 'IDEMPOTENCY_KEY_REQUIRED' }) } };
+  }
+  const mapKey = method + ' ' + path + '|' + key;
+  const hit = store.get(mapKey);
+  const hash = bodyHash(body);
+  if(hit){
+    if(hit.hash !== hash){
+      return { error: { status: 409, payload: errorRes('CONFLICT', '幂等键复用于不同请求', { reason: 'IDEMPOTENCY_KEY_REUSED' }) } };
+    }
+    return { replay: true, status: hit.status, payload: hit.payload };
+  }
+  return { key: mapKey, hash };
+}
+
+function commit(store, ticket, status, payload){
+  if(ticket && ticket.key) store.set(ticket.key, { hash: ticket.hash, status, payload });
+}
+
+export async function startMockHost({ port = 0 } = {}){
+  const idempotency = new Map();
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if(!url.pathname.startsWith(PREFIX + '/') && url.pathname !== PREFIX){
+        return sendError(res, 404, 'NOT_FOUND', '未知适配层路径');
+      }
+      const path = url.pathname.slice(PREFIX.length) || '/';
+      const method = req.method || 'GET';
+
+      // 鉴权：固定测试 token，仅用于假宿主
+      const token = bearer(req);
+      if(token !== READ_TOKEN && token !== WRITE_TOKEN){
+        return sendError(res, 401, 'UNAUTHENTICATED', '缺少或无效的 Bearer token');
+      }
+      const canWrite = token === WRITE_TOKEN;
+      const requireWrite = () => {
+        if(canWrite) return true;
+        sendError(res, 403, 'FORBIDDEN', '写操作需要写作用域 token');
+        return false;
+      };
+
+      // 版本协商
+      const ver = req.headers['x-contract-version'];
+      if(typeof ver !== 'string' || !/^\d+\.\d+$/.test(ver)){
+        return sendError(res, 400, 'VALIDATION_FAILED', '缺少或格式错误的 X-Contract-Version');
+      }
+      if(ver.split('.')[0] !== '1'){
+        return send(res, 400, versionUnsupportedError);
+      }
+
+      // ---- 系统端点 ----
+      if(method === 'GET' && path === '/meta') return send(res, 200, metaReady);
+      if(method === 'GET' && path === '/health') return send(res, 200, healthOk);
+      if(method === 'GET' && path.startsWith('/operations/')){
+        if(path === '/operations/op_dispatch_1') return send(res, 200, operationsSucceeded);
+        return send(res, 404, notFoundError);
+      }
+
+      // ---- 收件箱 / 任务 / 审批 ----
+      if(method === 'GET' && path === '/inbox') return send(res, 200, inboxPartial);
+      if(method === 'GET' && path === '/tasks') return send(res, 200, tasksLiveEmpty);
+      if(method === 'GET' && path.startsWith('/tasks/')){
+        if(path === '/tasks/t_missing') return send(res, 404, notFoundError);
+        return send(res, 200, taskDetailPartial);
+      }
+      if(method === 'GET' && path === '/approvals'){
+        return send(res, 503, approvalsUnavailableError);
+      }
+
+      // ---- 任务动作（写：幂等 + expectedVersion） ----
+      if(method === 'POST' && /^\/tasks\/[^/]+\/actions$/.test(path)){
+        if(!requireWrite()) return;
+        const parsed = await readJson(req);
+        if(parsed.error) return sendError(res, 400, 'VALIDATION_FAILED', '请求体不是合法 JSON');
+        const body = parsed.body || {};
+        if(!['pause', 'resume', 'stop'].includes(body.action)){
+          return sendError(res, 400, 'VALIDATION_FAILED', 'action 必须是 pause|resume|stop');
+        }
+        if(body.expectedVersion === undefined){
+          return sendError(res, 400, 'VALIDATION_FAILED', '改变任务缺少 expectedVersion', { reason: 'EXPECTED_VERSION_REQUIRED' });
+        }
+        const ticket = idempotent(idempotency, req, method, path, body);
+        if(ticket.error) return send(res, ticket.error.status, ticket.error.payload);
+        if(ticket.replay) return send(res, ticket.status, ticket.payload, { 'idempotency-replayed': 'true' });
+        if(body.expectedVersion !== 7){
+          return sendError(res, 409, 'CONFLICT', '任务版本已变化', { reason: 'VERSION_CONFLICT' });
+        }
+        const taskId = path.split('/')[2];
+        const payload = base({ taskId, action: body.action, status: body.action === 'pause' ? 'paused' : body.action === 'resume' ? 'running' : 'stopped', taskVersion: 8 });
+        commit(idempotency, ticket, 200, payload);
+        return send(res, 200, payload);
+      }
+
+      // ---- 派活（写：幂等 + 字段边界） ----
+      if(method === 'POST' && path === '/dispatch'){
+        if(!requireWrite()) return;
+        const parsed = await readJson(req);
+        if(parsed.error) return sendError(res, 400, 'VALIDATION_FAILED', '请求体不是合法 JSON');
+        const body = parsed.body || {};
+        const badField = UNSUPPORTED_DISPATCH_FIELDS.find((f) => f in body);
+        if(badField){
+          return send(res, 400, { ...unsupportedFieldError, error: { ...unsupportedFieldError.error, details: { field: badField } } });
+        }
+        if(typeof body.goal !== 'string' || !body.goal.trim()){
+          return sendError(res, 400, 'VALIDATION_FAILED', 'goal 必填');
+        }
+        const ticket = idempotent(idempotency, req, method, path, body);
+        if(ticket.error) return send(res, ticket.error.status, ticket.error.payload);
+        if(ticket.replay) return send(res, ticket.status, ticket.payload, { 'idempotency-replayed': 'true' });
+        const payload = base({ taskId: 't_new_1', operationId: 'op_dispatch_1' });
+        commit(idempotency, ticket, 201, payload);
+        return send(res, 201, payload);
+      }
+
+      // ---- 流程编排样例（只实现只读模板） ----
+      if(method === 'GET' && path === '/vibecoding/workflow/templates'){
+        return send(res, 200, vibecodingTemplates);
+      }
+
+      return sendError(res, 404, 'NOT_FOUND', '端点不存在: ' + method + ' ' + path);
+    } catch (err) {
+      sendError(res, 500, 'INTERNAL', 'mock host 内部错误: ' + (err && err.message ? err.message : String(err)));
+    }
+  });
+
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+  const addr = server.address();
+  return {
+    server,
+    baseUrl: 'http://127.0.0.1:' + addr.port + PREFIX,
+    readToken: READ_TOKEN,
+    writeToken: WRITE_TOKEN,
+    close: () => new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
+  };
+}

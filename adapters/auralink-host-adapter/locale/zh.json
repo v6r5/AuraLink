@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH 宿主适配层",
+    "description": "为 AuraLink客户端开放 /host-adapter/v1 宿主适配端点（当前实现 /meta 与 /health），使用按设备发放的 Bearer token 鉴权。",
+    "detail": "docs/DETAIL.md"
+  }
+}

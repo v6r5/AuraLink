@@ -1,0 +1,670 @@
+package dev.auralink.data
+
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URI
+import java.util.concurrent.TimeUnit
+
+const val CONTRACT_VERSION = "1.0"
+const val ADAPTER_PREFIX = "/host-adapter/v1"
+
+data class Availability(
+    val status: String,
+    val reasons: List<String>,
+    val source: String,
+    val checkedAt: String
+)
+
+data class Capability(
+    val key: String,
+    val status: String,
+    val writable: Boolean,
+    val reasons: List<String>,
+    val subcapabilities: List<Capability>
+)
+
+data class HostMeta(
+    val hostId: String,
+    val hostKind: String,
+    val hostName: String,
+    val dshVersion: String,
+    val adapterVersion: String,
+    val contractMajor: Int,
+    val contractMinor: Int,
+    val capabilities: List<Capability>,
+    val availability: Availability
+)
+
+data class Dependency(val name: String, val status: String)
+
+data class HostHealth(
+    val status: String,
+    val dependencies: List<Dependency>,
+    val availability: Availability
+)
+
+// ---------- v0.2 只读投影 ----------
+
+data class InboxItem(
+    val id: String,
+    val category: String,
+    val title: String,
+    val source: String,
+    val at: String,
+    val taskId: String?,
+    val actionHints: List<String>
+)
+
+data class InboxCategory(
+    val key: String,
+    val availability: Availability,
+    /** null 表示该分类不可用（不要用空列表冒充）。 */
+    val items: List<InboxItem>?
+)
+
+data class InboxPage(
+    val items: List<InboxItem>,
+    val categories: List<InboxCategory>,
+    val availability: Availability
+)
+
+data class TaskSummary(
+    val id: String,
+    val title: String,
+    val status: String,
+    val projectId: String?,
+    val agentId: String?,
+    val updatedAt: String?,
+    val version: Int?
+)
+
+data class TaskPage(
+    val items: List<TaskSummary>,
+    val nextCursor: String?,
+    val availability: Availability
+)
+
+data class TaskBlockItem(
+    val id: String,
+    val title: String,
+    val subtitle: String
+)
+
+/** 任务详情里的一个块；items=null 表示该块没有可用数据。 */
+data class TaskBlock(
+    val availability: Availability?,
+    val items: List<TaskBlockItem>?
+)
+
+data class TaskDetail(
+    val title: String,
+    val status: String,
+    val overviewAvailability: Availability?,
+    val messages: TaskBlock,
+    val subtasks: TaskBlock,
+    val outputs: TaskBlock,
+    val availability: Availability
+)
+
+// ---------- v0.3 写路径回执 ----------
+
+data class DispatchResult(
+    val taskId: String?,
+    val operationId: String?
+)
+
+data class TaskActionResult(
+    val taskId: String,
+    val action: String,
+    val status: String,
+    val taskVersion: Int?,
+    val operationId: String?
+)
+
+data class ChatResult(
+    val taskId: String,
+    val accepted: Boolean
+)
+
+data class ApprovalResult(
+    val approvalId: String,
+    val decision: String,
+    val status: String,
+    val approvalVersion: Int?
+)
+
+sealed class ApiResult<out T> {
+    data class Success<T>(
+        val hostId: String,
+        val generatedAt: String,
+        val availability: Availability,
+        val value: T
+    ) : ApiResult<T>()
+
+    data class Failure(
+        val httpStatus: Int?,
+        val code: String,
+        val message: String,
+        val retryable: Boolean,
+        val reason: String?
+    ) : ApiResult<Nothing>()
+}
+
+/** 把失败映射成界面可读的中文文案，同时保留错误码便于排查。 */
+fun ApiResult.Failure.displayMessage(): String = when (code) {
+    "UNAUTHENTICATED" -> "token 无效或缺失（401 UNAUTHENTICATED）"
+    "FORBIDDEN" -> "token 作用域不足（403 FORBIDDEN）"
+    "VERSION_UNSUPPORTED" -> "契约版本不兼容（400 VERSION_UNSUPPORTED）：APP 只支持契约 major 1"
+    "VALIDATION_FAILED" -> "请求校验失败（400 VALIDATION_FAILED${reason?.let { " · $it" } ?: ""}）"
+    "NETWORK" -> message
+    "CAPABILITY_UNAVAILABLE" -> "主机能力不可用${reason?.let { " · $it" } ?: ""}"
+    "PROTOCOL_ERROR" -> "响应不符合契约：$message"
+    else -> buildString {
+        append(message)
+        append("（")
+        append(code)
+        httpStatus?.let { append(" · HTTP $it") }
+        reason?.let { append(" · $it") }
+        append("）")
+    }
+}
+
+/**
+ * 宿主适配层 v1 的最小客户端。
+ * 只做 /meta 与 /health；请求头固定带 Bearer token 与 X-Contract-Version。
+ */
+class HostApi(
+    baseUrl: String,
+    private val token: String,
+    private val client: OkHttpClient = defaultClient()
+) {
+    private val baseUrl: String = baseUrl.trimEnd('/')
+
+    fun fetchMeta(): ApiResult<HostMeta> = get("$baseUrl$ADAPTER_PREFIX/meta") { data, availability ->
+        parseMeta(data, availability)
+    }
+
+    fun fetchHealth(): ApiResult<HostHealth> = get("$baseUrl$ADAPTER_PREFIX/health") { data, availability ->
+        parseHealth(data, availability)
+    }
+
+    fun fetchInbox(): ApiResult<InboxPage> = get("$baseUrl$ADAPTER_PREFIX/inbox") { data, availability ->
+        parseInbox(data, availability)
+    }
+
+    fun fetchTasks(cursor: String? = null, limit: Int? = null): ApiResult<TaskPage> {
+        val query = buildList {
+            if (!cursor.isNullOrBlank()) add("cursor=" + encodeQuery(cursor))
+            if (limit != null) add("limit=$limit")
+        }.joinToString("&")
+        val suffix = if (query.isEmpty()) "" else "?$query"
+        return get("$baseUrl$ADAPTER_PREFIX/tasks$suffix") { data, availability ->
+            parseTasks(data, availability)
+        }
+    }
+
+    fun fetchTask(taskId: String): ApiResult<TaskDetail> =
+        get("$baseUrl$ADAPTER_PREFIX/tasks/${encodePathSegment(taskId)}") { data, availability ->
+            parseTaskDetail(data, availability)
+        }
+
+    /** 派活：必须带 Idempotency-Key；同一 key + 同一 body 重放返回首次响应。 */
+    fun dispatch(goal: String, idempotencyKey: String): ApiResult<DispatchResult> =
+        post(
+            url = "$baseUrl$ADAPTER_PREFIX/dispatch",
+            body = JSONObject().put("goal", goal),
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseDispatchResult(data) }
+
+    /** 任务动作（pause/resume/stop）：必须带 expectedVersion 与 Idempotency-Key。 */
+    fun taskAction(
+        taskId: String,
+        action: String,
+        expectedVersion: Int,
+        idempotencyKey: String
+    ): ApiResult<TaskActionResult> =
+        post(
+            url = "$baseUrl$ADAPTER_PREFIX/tasks/${encodePathSegment(taskId)}/actions",
+            body = JSONObject().put("action", action).put("expectedVersion", expectedVersion),
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseTaskActionResult(data) }
+
+    /** 审批决定：必须带 expectedVersion 与 Idempotency-Key；reject 时 reason 必填。 */
+    fun approvalDecision(
+        approvalId: String,
+        decision: String,
+        reason: String?,
+        expectedVersion: Int,
+        idempotencyKey: String
+    ): ApiResult<ApprovalResult> {
+        val body = JSONObject().put("decision", decision).put("expectedVersion", expectedVersion)
+        if (!reason.isNullOrBlank()) body.put("reason", reason)
+        return post(
+            url = "$baseUrl$ADAPTER_PREFIX/approvals/${encodePathSegment(approvalId)}/decision",
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseApprovalResult(data) }
+    }
+
+    /**
+     * 在既有任务（会话）里追加一条消息 —— 契约 v1 未定义，属 minor 扩展：
+     * 宿主未实现时返回 503 CAPABILITY_UNAVAILABLE，App 侧按能力门禁降级。
+     */
+    fun sendMessage(taskId: String, text: String, idempotencyKey: String): ApiResult<ChatResult> =
+        post(
+            url = "$baseUrl$ADAPTER_PREFIX/tasks/${encodePathSegment(taskId)}/messages",
+            body = JSONObject().put("text", text),
+            idempotencyKey = idempotencyKey
+        ) { data, _ ->
+            ChatResult(
+                taskId = data.optString("taskId", taskId),
+                accepted = data.optBoolean("accepted", true)
+            )
+        }
+
+    /** 重放本地待发队列用：按契约相对路径直接 POST，成功即已生效。 */
+    fun postRaw(path: String, body: String, idempotencyKey: String): ApiResult<String> {
+        val json = try {
+            JSONObject(body)
+        } catch (e: Exception) {
+            return ApiResult.Failure(null, "BAD_BODY", "待发队列里的请求体已损坏：${e.message}", false, null)
+        }
+        return post(
+            url = "$baseUrl$ADAPTER_PREFIX$path",
+            body = json,
+            idempotencyKey = idempotencyKey
+        ) { _, _ -> "ok" }
+    }
+
+    private fun <T> get(url: String, parseData: (JSONObject, Availability) -> T): ApiResult<T> {
+        val request = try {
+            Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("X-Contract-Version", CONTRACT_VERSION)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+        } catch (e: IllegalArgumentException) {
+            return ApiResult.Failure(null, "BAD_URL", "主机地址无效：${e.message}", false, null)
+        }
+        return execute(request, parseData)
+    }
+
+    private fun <T> post(
+        url: String,
+        body: JSONObject,
+        idempotencyKey: String,
+        parseData: (JSONObject, Availability) -> T
+    ): ApiResult<T> {
+        val request = try {
+            Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("X-Contract-Version", CONTRACT_VERSION)
+                .header("Accept", "application/json")
+                .header("Idempotency-Key", idempotencyKey)
+                .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        } catch (e: IllegalArgumentException) {
+            return ApiResult.Failure(null, "BAD_URL", "主机地址无效：${e.message}", false, null)
+        }
+        return execute(request, parseData)
+    }
+
+    private fun <T> execute(
+        request: Request,
+        parseData: (JSONObject, Availability) -> T
+    ): ApiResult<T> {
+        return try {
+            client.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty()
+                val json = try {
+                    JSONObject(bodyText)
+                } catch (e: Exception) {
+                    null
+                }
+
+                if (!response.isSuccessful) {
+                    val error = json?.optJSONObject("error")
+                    if (error != null) {
+                        ApiResult.Failure(
+                            httpStatus = response.code,
+                            code = error.optString("code", "HTTP_${response.code}"),
+                            message = error.optString("message", "请求失败"),
+                            retryable = error.optBoolean("retryable", false),
+                            reason = error.optJSONObject("details")
+                                ?.optString("reason")
+                                ?.takeIf { it.isNotBlank() }
+                        )
+                    } else {
+                        ApiResult.Failure(
+                            httpStatus = response.code,
+                            code = "HTTP_${response.code}",
+                            message = "主机返回 HTTP ${response.code}（响应不是契约错误外壳）",
+                            retryable = response.code >= 500,
+                            reason = null
+                        )
+                    }
+                } else if (json == null) {
+                    ApiResult.Failure(response.code, "PROTOCOL_ERROR", "响应不是 JSON", false, null)
+                } else {
+                    parseEnvelope(json, parseData)
+                }
+            }
+        } catch (e: IOException) {
+            ApiResult.Failure(
+                httpStatus = null,
+                code = "NETWORK",
+                message = "无法连接主机：${e.message ?: e.javaClass.simpleName}",
+                retryable = true,
+                reason = null
+            )
+        }
+    }
+
+    companion object {
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+}
+
+private val SCHEMA_VERSION_RE = Regex("^1\\.[0-9]+$")
+private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+/**
+ * 解析并校验契约外壳。
+ * unavailable 时 data 必须为 null；ready / partial 时 data 必须非 null。
+ */
+internal fun <T> parseEnvelope(json: JSONObject, parseData: (JSONObject, Availability) -> T): ApiResult<T> {
+    val hostId = json.optString("hostId", "")
+    val schemaVersion = json.optString("schemaVersion", "")
+    val generatedAt = json.optString("generatedAt", "")
+    val availabilityJson = json.optJSONObject("availability")
+
+    if (hostId.isBlank() || generatedAt.isBlank() || !SCHEMA_VERSION_RE.matches(schemaVersion) || availabilityJson == null) {
+        return ApiResult.Failure(
+            null, "PROTOCOL_ERROR",
+            "响应外壳不符合契约 v1（hostId / schemaVersion / generatedAt / availability）",
+            false, null
+        )
+    }
+
+    val status = availabilityJson.optString("status", "")
+    val reasons = availabilityJson.optJSONArray("reasons").stringList()
+    val availability = Availability(
+        status = status,
+        reasons = reasons,
+        source = availabilityJson.optString("source", ""),
+        checkedAt = availabilityJson.optString("checkedAt", "")
+    )
+    if (status !in setOf("ready", "partial", "unavailable")) {
+        return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability.status 非法：$status", false, null)
+    }
+
+    val data = json.optJSONObject("data")
+    if (status == "unavailable") {
+        if (data != null) {
+            return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability=unavailable 但 data 非 null", false, null)
+        }
+        return ApiResult.Failure(
+            httpStatus = 200,
+            code = "CAPABILITY_UNAVAILABLE",
+            message = "主机声明能力不可用",
+            retryable = false,
+            reason = reasons.firstOrNull()
+        )
+    }
+    if (data == null) {
+        return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability=$status 但 data 为 null", false, null)
+    }
+
+    return try {
+        ApiResult.Success(hostId, generatedAt, availability, parseData(data, availability))
+    } catch (e: Exception) {
+        ApiResult.Failure(
+            null, "PROTOCOL_ERROR",
+            "解析 data 失败：${e.message ?: e.javaClass.simpleName}",
+            false, null
+        )
+    }
+}
+
+internal fun parseMeta(data: JSONObject, availability: Availability): HostMeta {
+    val contract = data.optJSONObject("contract")
+    val capsJson = data.optJSONObject("capabilities")
+    val capabilities = capsJson?.keys()?.asSequence()?.map { key ->
+        parseCapability(key, capsJson.optJSONObject(key) ?: JSONObject())
+    }?.toList() ?: emptyList()
+
+    return HostMeta(
+        hostId = data.optString("hostId", ""),
+        hostKind = data.optString("hostKind", ""),
+        hostName = data.optString("hostName", ""),
+        dshVersion = data.optString("dshVersion", ""),
+        adapterVersion = data.optString("adapterVersion", ""),
+        contractMajor = contract?.optInt("major", -1) ?: -1,
+        contractMinor = contract?.optInt("minor", -1) ?: -1,
+        capabilities = capabilities,
+        availability = availability
+    )
+}
+
+internal fun parseCapability(key: String, obj: JSONObject): Capability {
+    val subJson = obj.optJSONObject("subcapabilities")
+    val subs = subJson?.keys()?.asSequence()?.map { subKey ->
+        parseCapability(subKey, subJson.optJSONObject(subKey) ?: JSONObject())
+    }?.toList() ?: emptyList()
+
+    return Capability(
+        key = key,
+        status = obj.optString("status", "unknown"),
+        writable = obj.optBoolean("writable", false),
+        reasons = obj.optJSONArray("reasons").stringList(),
+        subcapabilities = subs
+    )
+}
+
+internal fun parseHealth(data: JSONObject, availability: Availability): HostHealth {
+    val depsJson = data.optJSONArray("dependencies")
+    val deps = if (depsJson == null) {
+        emptyList()
+    } else {
+        (0 until depsJson.length()).mapNotNull { i ->
+            depsJson.optJSONObject(i)?.let { dep ->
+                Dependency(dep.optString("name", "?"), dep.optString("status", "unknown"))
+            }
+        }
+    }
+    return HostHealth(
+        status = data.optString("status", "unknown"),
+        dependencies = deps,
+        availability = availability
+    )
+}
+
+internal fun parseInbox(data: JSONObject, availability: Availability): InboxPage {
+    val items = data.optJSONArray("items").objects().map { parseInboxItem(it) }
+    val categories = data.optJSONArray("categories").objects().map { category ->
+        val categoryAvailability = parseAvailability(category.optJSONObject("availability"))
+            ?: Availability("unknown", emptyList(), "", "")
+        val categoryItems = category.optJSONArray("items")?.objects()?.map { parseInboxItem(it) }
+        InboxCategory(
+            key = category.optString("key", ""),
+            availability = categoryAvailability,
+            items = categoryItems
+        )
+    }
+    return InboxPage(items = items, categories = categories, availability = availability)
+}
+
+internal fun parseInboxItem(obj: JSONObject): InboxItem = InboxItem(
+    id = obj.optString("id", ""),
+    category = obj.optString("category", ""),
+    title = obj.optString("title", ""),
+    source = obj.optString("source", ""),
+    at = obj.optString("at", ""),
+    taskId = obj.optString("taskId", "").takeIf { it.isNotBlank() },
+    actionHints = obj.optJSONArray("actionHints").stringList()
+)
+
+internal fun parseTasks(data: JSONObject, availability: Availability): TaskPage {
+    val items = data.optJSONArray("items").objects().map { obj ->
+        TaskSummary(
+            id = obj.optString("id", "").ifBlank { obj.optString("taskId", "") },
+            title = obj.optString("title", "").ifBlank { obj.optString("goal", "") },
+            status = obj.optString("status", ""),
+            projectId = obj.optString("projectId", "").takeIf { it.isNotBlank() },
+            agentId = obj.optString("agentId", "").takeIf { it.isNotBlank() },
+            updatedAt = obj.optString("updatedAt", "").ifBlank { obj.optString("at", "") }.takeIf { it.isNotBlank() },
+            version = if (obj.has("version") && !obj.isNull("version")) obj.optInt("version") else null
+        )
+    }
+    val nextCursor = if (data.isNull("nextCursor")) {
+        null
+    } else {
+        data.optString("nextCursor", "").takeIf { it.isNotBlank() }
+    }
+    return TaskPage(items = items, nextCursor = nextCursor, availability = availability)
+}
+
+internal fun parseTaskDetail(data: JSONObject, availability: Availability): TaskDetail {
+    val overview = data.optJSONObject("overview")
+    return TaskDetail(
+        title = overview?.optString("title", "") ?: "",
+        status = overview?.optString("status", "") ?: "",
+        overviewAvailability = parseAvailability(overview?.optJSONObject("availability")),
+        messages = parseTaskBlock(data.optJSONObject("messages")),
+        subtasks = parseTaskBlock(data.optJSONObject("subtasks")),
+        outputs = parseTaskBlock(data.optJSONObject("outputs")),
+        availability = availability
+    )
+}
+
+internal fun parseTaskBlock(obj: JSONObject?): TaskBlock {
+    if (obj == null) return TaskBlock(availability = null, items = null)
+    val availability = parseAvailability(obj.optJSONObject("availability"))
+    val items = obj.optJSONArray("items")?.objects()?.map { item ->
+        val id = item.firstString("id", "name", "key")
+        val title = item.firstString("title", "name", "text", "content", "label")
+        val subtitle = item.firstString("status", "role", "type", "at", "updatedAt")
+        TaskBlockItem(
+            id = id,
+            title = title.take(200),
+            subtitle = subtitle.take(120)
+        )
+    }
+    return TaskBlock(availability = availability, items = items)
+}
+
+internal fun parseDispatchResult(data: JSONObject): DispatchResult = DispatchResult(
+    taskId = data.optString("taskId", "").takeIf { it.isNotBlank() },
+    operationId = data.optString("operationId", "").takeIf { it.isNotBlank() }
+)
+
+internal fun parseTaskActionResult(data: JSONObject): TaskActionResult = TaskActionResult(
+    taskId = data.optString("taskId", ""),
+    action = data.optString("action", ""),
+    status = data.optString("status", ""),
+    taskVersion = if (data.has("taskVersion") && !data.isNull("taskVersion")) data.optInt("taskVersion") else null,
+    operationId = data.optString("operationId", "").takeIf { it.isNotBlank() }
+)
+
+internal fun parseApprovalResult(data: JSONObject): ApprovalResult = ApprovalResult(
+    approvalId = data.optString("approvalId", ""),
+    decision = data.optString("decision", ""),
+    status = data.optString("status", ""),
+    approvalVersion = if (data.has("approvalVersion") && !data.isNull("approvalVersion")) {
+        data.optInt("approvalVersion")
+    } else {
+        null
+    }
+)
+
+internal fun parseAvailability(obj: JSONObject?): Availability? {
+    if (obj == null) return null
+    val status = obj.optString("status", "")
+    if (status !in setOf("ready", "partial", "unavailable")) return null
+    return Availability(
+        status = status,
+        reasons = obj.optJSONArray("reasons").stringList(),
+        source = obj.optString("source", ""),
+        checkedAt = obj.optString("checkedAt", "")
+    )
+}
+
+private fun JSONObject.firstString(vararg keys: String): String {
+    for (key in keys) {
+        if (!has(key) || isNull(key)) continue
+        val value = optString(key, "")
+        if (value.isNotBlank()) return value
+    }
+    return ""
+}
+
+private fun JSONArray?.objects(): List<JSONObject> {
+    if (this == null) return emptyList()
+    return (0 until length()).mapNotNull { optJSONObject(it) }
+}
+
+private fun encodeQuery(value: String): String =
+    java.net.URLEncoder.encode(value, "UTF-8")
+
+private fun encodePathSegment(value: String): String =
+    java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+private fun JSONArray?.stringList(): List<String> {
+    if (this == null) return emptyList()
+    return (0 until length()).mapNotNull { i ->
+        optString(i).takeIf { it.isNotBlank() }
+    }
+}
+
+/** 主机地址校验：明文 http 仅允许本机回环（D2：远程强制 TLS）。 */
+object HostUrl {
+    sealed interface Check {
+        data class Ok(val baseUrl: String) : Check
+        data class Rejected(val reason: String) : Check
+    }
+
+    fun check(raw: String): Check {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return Check.Rejected("请输入主机地址")
+
+        val withScheme = if (
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) trimmed else "http://$trimmed"
+
+        val uri = try {
+            URI(withScheme)
+        } catch (e: Exception) {
+            return Check.Rejected("地址格式无效")
+        }
+
+        val scheme = uri.scheme?.lowercase() ?: return Check.Rejected("地址缺少协议")
+        val host = uri.host?.lowercase() ?: return Check.Rejected("地址缺少主机名")
+        if (scheme != "http" && scheme != "https") return Check.Rejected("只支持 http / https")
+        if (uri.port !in -1..65535) return Check.Rejected("端口无效")
+        if (!uri.path.isNullOrEmpty() && uri.path != "/") return Check.Rejected("只填主机地址和端口，不要带路径")
+        if (!uri.query.isNullOrEmpty() || !uri.fragment.isNullOrEmpty()) return Check.Rejected("地址不要带查询参数或片段")
+        if (scheme == "http" && !isLoopback(host)) {
+            return Check.Rejected("远程主机必须使用 https（D2）；仅本机地址允许 http")
+        }
+
+        val port = if (uri.port > 0) ":${uri.port}" else ""
+        return Check.Ok("$scheme://$host$port")
+    }
+
+    fun isLoopback(host: String): Boolean =
+        host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+}

@@ -1,0 +1,11 @@
+- insert:
+    - id: auralink-host-adapter
+      name: '@local/auralink-host-adapter'
+      config:
+        hostId: dsh-local
+        hostName: DSH 本机宿主
+        hostKind: phone
+        # 设备 token（scope: read | write）。也可以改用环境变量
+        # DSH_HOST_ADAPTER_TOKEN / DSH_HOST_ADAPTER_SCOPE 提供。
+        # 每条 token 至少 8 个字符；留空时所有请求返回 401。
+        tokens: []

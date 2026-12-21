@@ -1,0 +1,30 @@
+name: Feature（带 SPEC）
+description: 新功能或行为变更，必须先有 SPEC
+labels: ["spec"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题 / 目标
+      description: 用户现在遇到什么；要达成什么。
+    validations:
+      required: true
+  - type: input
+    id: spec
+    attributes:
+      label: SPEC 链接
+      description: docs/SPEC-*.md 的章节或 PR 链接。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收项（Given / When / Then）
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: 明确不做
+    validations:
+      required: true

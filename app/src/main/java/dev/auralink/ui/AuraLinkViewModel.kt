@@ -1,0 +1,865 @@
+package dev.auralink.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.auralink.data.ApiResult
+import dev.auralink.data.HostApi
+import dev.auralink.data.HostHealth
+import dev.auralink.data.HostMeta
+import dev.auralink.data.FrontMode
+import dev.auralink.data.HealthProbe
+import dev.auralink.data.HostProfile
+import dev.auralink.data.HostStore
+import dev.auralink.data.HostUrl
+import dev.auralink.data.UiPrefs
+import dev.auralink.data.InboxPage
+import dev.auralink.data.TaskDetail
+import dev.auralink.data.TaskPage
+import dev.auralink.data.displayMessage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import org.json.JSONObject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class Screen { Connect, Home }
+
+sealed interface Connection {
+    data object Idle : Connection
+    data object Connecting : Connection
+
+    data class Connected(
+        val hostUrl: String,
+        val meta: HostMeta,
+        val health: HostHealth,
+        val checkedAt: Long,
+        /** 前台探活连续失败达到阈值后置位；不影响已拿到的能力表。 */
+        val offline: Boolean = false,
+        val probeFailures: Int = 0
+    ) : Connection
+
+    data class Unreachable(
+        val hostUrl: String,
+        val message: String
+    ) : Connection
+}
+
+/** 每个页面的加载状态；Failed 与空数据是两回事。 */
+sealed interface LoadState<out T> {
+    data object Idle : LoadState<Nothing>
+    data object Loading : LoadState<Nothing>
+    data class Ready<T>(val value: T) : LoadState<T>
+    data class Failed(val message: String) : LoadState<Nothing>
+}
+
+data class UiState(
+    val screen: Screen = Screen.Connect,
+    val urlInput: String = "http://127.0.0.1:3080",
+    val tokenInput: String = "",
+    val connection: Connection = Connection.Idle,
+    val formError: String? = null,
+    val tab: Int = 0,
+    val inbox: LoadState<InboxPage> = LoadState.Idle,
+    val tasks: LoadState<TaskPage> = LoadState.Idle,
+    val loadingMoreTasks: Boolean = false,
+    val loadMoreError: String? = null,
+    val selectedTaskId: String? = null,
+    val taskDetail: LoadState<TaskDetail> = LoadState.Idle,
+    val dispatch: DispatchUi = DispatchUi(),
+    val write: WriteUi = WriteUi(),
+    /** 已保存的主机（SQLite hosts 表）；当前主机由 connection 决定。 */
+    val hosts: List<HostProfile> = emptyList(),
+    /** 前端承载模式：原生 / DSH 原生 Web（两种）。 */
+    val frontMode: FrontMode = FrontMode.NATIVE,
+    /** 自研对话面板：对当前任务追加消息。 */
+    val chat: ChatUi = ChatUi(),
+    /** 本地待发写队列条数（outbox）；>0 时「我的」显示入口。 */
+    val outboxPending: Int = 0
+)
+
+data class ChatUi(
+    val text: String = "",
+    val sending: Boolean = false,
+    val error: String? = null,
+    val receipt: String? = null,
+    val idempotencyKey: String? = null
+)
+
+/** 派活表单状态。requestedKey 在提交成功后才作废，失败重试沿用同一个键。 */
+data class DispatchUi(
+    val open: Boolean = false,
+    val goal: String = "",
+    val confirmOpen: Boolean = false,
+    val submitting: Boolean = false,
+    val error: String? = null,
+    val receipt: String? = null,
+    val idempotencyKey: String? = null
+)
+
+/** 写操作（任务动作、审批决定）的确认与回执状态。 */
+data class WriteUi(
+    val confirm: WriteConfirm? = null,
+    val submitting: Boolean = false,
+    val error: String? = null,
+    val receipt: String? = null
+)
+
+sealed interface WriteConfirm {
+    data class TaskAction(val taskId: String, val action: String, val expectedVersion: Int) : WriteConfirm
+    data class Approval(val approvalId: String, val decision: String, val reason: String, val expectedVersion: Int) : WriteConfirm
+}
+
+class AuraLinkViewModel(application: Application) : AndroidViewModel(application) {
+    private val store = HostStore(application)
+    private val uiPrefs = UiPrefs(application)
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private var connectJob: Job? = null
+    private var inboxJob: Job? = null
+    private var tasksJob: Job? = null
+    private var detailJob: Job? = null
+    private var writeJob: Job? = null
+    private var healthJob: Job? = null
+    private val healthProbe = HealthProbe()
+
+    /** 只保存在内存里，不进 UiState（避免被日志/状态快照带出）。 */
+    private var currentToken: String = ""
+
+    init {
+        val saved = store.load()
+        val savedHosts = store.hosts()
+        if (saved != null) {
+            currentToken = saved.token
+            _state.value = UiState(
+                screen = Screen.Home,
+                urlInput = saved.url,
+                tokenInput = saved.token,
+                connection = Connection.Connecting,
+                hosts = savedHosts,
+                frontMode = uiPrefs.frontMode()
+            )
+            connect(restoring = true)
+        } else {
+            _state.update {
+                it.copy(
+                    hosts = savedHosts,
+                    frontMode = uiPrefs.frontMode(),
+                    outboxPending = runCatching { store.pendingCount() }.getOrDefault(0)
+                )
+            }
+        }
+    }
+
+    /** 切换到另一台已保存的主机（v0.4 / G-20）：复用其地址与 token 后重新连接。 */
+    fun switchHost(id: String) {
+        val host = store.hosts().firstOrNull { it.id == id } ?: return
+        store.activate(id)
+        _state.update {
+            it.copy(
+                urlInput = host.baseUrl,
+                tokenInput = host.token,
+                formError = null,
+                hosts = store.hosts()
+            )
+        }
+        connect(restoring = false)
+    }
+
+    /** 切前端承载模式（Q1-B / ADR 0005）；只改 UI 偏好，不发请求。 */
+    fun switchFrontMode(mode: FrontMode) {
+        uiPrefs.setFrontMode(mode)
+        _state.update { it.copy(frontMode = mode) }
+    }
+
+    fun onChatTextChange(value: String) {
+        _state.update { it.copy(chat = it.chat.copy(text = value, error = null, receipt = null)) }
+    }
+
+    /** 自研对话面板发送：追加消息到当前任务（失败保留同一个幂等键）。 */
+    fun sendChat() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val taskId = snapshot.selectedTaskId ?: return
+        val text = snapshot.chat.text.trim()
+        if (text.isEmpty()) {
+            _state.update { it.copy(chat = it.chat.copy(error = "请输入消息")) }
+            return
+        }
+        val gate = capabilityFailureFor(snapshot, "tasks", "任务")
+        if (gate != null) {
+            _state.update { it.copy(chat = it.chat.copy(error = gate)) }
+            return
+        }
+        val key = snapshot.chat.idempotencyKey ?: newIdempotencyKey("chat")
+        _state.update { it.copy(chat = it.chat.copy(sending = true, error = null, receipt = null, idempotencyKey = key)) }
+
+        writeJob?.cancel()
+        writeJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).sendMessage(taskId, text, key)
+            }
+            when (result) {
+                is ApiResult.Success -> {
+                    _state.update { it.copy(chat = ChatUi(receipt = "已发送")) }
+                    openTask(taskId)
+                }
+
+                is ApiResult.Failure -> {
+                    if (result.code == "NETWORK") {
+                        val queued = withContext(Dispatchers.IO) {
+                            store.enqueueWrite(
+                                method = "POST",
+                                path = "/tasks/" + taskId + "/messages",
+                                idempotencyKey = key,
+                                body = "{\"text\":" + JSONObject.quote(text) + "}"
+                            )
+                        }
+                        if (queued >= 0) {
+                            _state.update {
+                                it.copy(
+                                    chat = it.chat.copy(
+                                        sending = false,
+                                        error = "网络不可达：已加入待发队列（未生效），恢复后自动重试",
+                                        idempotencyKey = key
+                                    )
+                                )
+                            }
+                            refreshOutboxCount()
+                            return@launch
+                        }
+                    }
+                    _state.update {
+                        it.copy(
+                            chat = it.chat.copy(
+                                sending = false,
+                                error = result.displayMessage(),
+                                idempotencyKey = key
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun onUrlChange(value: String) {
+        _state.update { it.copy(urlInput = value, formError = null) }
+    }
+
+    fun onTokenChange(value: String) {
+        _state.update { it.copy(tokenInput = value, formError = null) }
+    }
+
+    fun selectTab(index: Int) {
+        _state.update {
+            it.copy(
+                tab = index,
+                selectedTaskId = null,
+                taskDetail = LoadState.Idle
+            )
+        }
+        ensureTabLoaded()
+    }
+
+    /** 用户在连接页点「连接并进入」。 */
+    fun connect() = connect(restoring = false)
+
+    /** 工作台顶部「刷新」或不可达页「重试」。 */
+    fun refresh() {
+        if (_state.value.connection is Connection.Connected) {
+            connect(restoring = true)
+        } else {
+            connect(restoring = false)
+        }
+    }
+
+    /** 回到连接页（保留已填内容）。 */
+    fun editConnection() {
+        connectJob?.cancel()
+        healthJob?.cancel()
+        _state.update {
+            it.copy(
+                screen = Screen.Connect,
+                connection = Connection.Idle,
+                formError = null
+            )
+        }
+    }
+
+    /** 清除保存的连接信息。 */
+    fun disconnect() {
+        connectJob?.cancel()
+        healthJob?.cancel()
+        healthProbe.reset()
+        inboxJob?.cancel()
+        tasksJob?.cancel()
+        detailJob?.cancel()
+        store.clear()
+        currentToken = ""
+        _state.value = UiState(screen = Screen.Connect, urlInput = "", tokenInput = "", connection = Connection.Idle)
+    }
+
+    // ---------- v0.2 只读投影 ----------
+
+    fun loadInbox() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "inbox", "收件箱")
+        if (gate != null) {
+            _state.update { it.copy(inbox = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(inbox = LoadState.Loading) }
+        inboxJob?.cancel()
+        inboxJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchInbox()
+            }
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(inbox = LoadState.Ready(result.value)) }
+                is ApiResult.Failure -> _state.update { it.copy(inbox = LoadState.Failed(result.displayMessage())) }
+            }
+        }
+    }
+
+    fun loadTasks() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "tasks", "任务")
+        if (gate != null) {
+            _state.update { it.copy(tasks = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(tasks = LoadState.Loading, loadMoreError = null) }
+        tasksJob?.cancel()
+        tasksJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchTasks()
+            }
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(tasks = LoadState.Ready(result.value)) }
+                is ApiResult.Failure -> _state.update { it.copy(tasks = LoadState.Failed(result.displayMessage())) }
+            }
+        }
+    }
+
+    fun loadMoreTasks() {
+        val snapshot = _state.value
+        if (snapshot.loadingMoreTasks) return
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val page = (snapshot.tasks as? LoadState.Ready)?.value ?: return
+        val cursor = page.nextCursor ?: return
+
+        _state.update { it.copy(loadingMoreTasks = true, loadMoreError = null) }
+        tasksJob?.cancel()
+        tasksJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchTasks(cursor = cursor)
+            }
+            when (result) {
+                is ApiResult.Success -> {
+                    val next = result.value
+                    _state.update { state ->
+                        val current = (state.tasks as? LoadState.Ready)?.value
+                        if (current == null) {
+                            state.copy(loadingMoreTasks = false)
+                        } else {
+                            state.copy(
+                                tasks = LoadState.Ready(
+                                    current.copy(
+                                        items = current.items + next.items,
+                                        nextCursor = next.nextCursor,
+                                        availability = next.availability
+                                    )
+                                ),
+                                loadingMoreTasks = false
+                            )
+                        }
+                    }
+                }
+
+                is ApiResult.Failure -> _state.update {
+                    it.copy(loadingMoreTasks = false, loadMoreError = result.displayMessage())
+                }
+            }
+        }
+    }
+
+    fun openTask(taskId: String) {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        _state.update {
+            it.copy(selectedTaskId = taskId, taskDetail = LoadState.Loading, chat = ChatUi())
+        }
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchTask(taskId)
+            }
+            if (_state.value.selectedTaskId != taskId) return@launch
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(taskDetail = LoadState.Ready(result.value)) }
+                is ApiResult.Failure -> _state.update { it.copy(taskDetail = LoadState.Failed(result.displayMessage())) }
+            }
+        }
+    }
+
+    fun closeTask() {
+        detailJob?.cancel()
+        _state.update { it.copy(selectedTaskId = null, taskDetail = LoadState.Idle, chat = ChatUi()) }
+    }
+
+    // ---------- v0.3 写路径 ----------
+
+    fun openDispatch() {
+        _state.update {
+            it.copy(
+                dispatch = DispatchUi(open = true, idempotencyKey = newIdempotencyKey("dispatch"))
+            )
+        }
+    }
+
+    fun closeDispatch() {
+        _state.update { it.copy(dispatch = DispatchUi()) }
+    }
+
+    fun onDispatchGoalChange(value: String) {
+        _state.update { it.copy(dispatch = it.dispatch.copy(goal = value.take(2000), error = null)) }
+    }
+
+    fun requestDispatchConfirm() {
+        val snapshot = _state.value
+        val goal = snapshot.dispatch.goal.trim()
+        if (goal.isEmpty()) {
+            _state.update { it.copy(dispatch = it.dispatch.copy(error = "请填写目标描述")) }
+            return
+        }
+        val gate = capabilityFailureFor(snapshot, "dispatch", "派活")
+        if (gate != null) {
+            _state.update { it.copy(dispatch = it.dispatch.copy(error = gate)) }
+            return
+        }
+        val key = snapshot.dispatch.idempotencyKey ?: newIdempotencyKey("dispatch")
+        _state.update {
+            it.copy(dispatch = it.dispatch.copy(confirmOpen = true, error = null, idempotencyKey = key))
+        }
+    }
+
+    fun cancelDispatchConfirm() {
+        _state.update { it.copy(dispatch = it.dispatch.copy(confirmOpen = false)) }
+    }
+
+    fun confirmDispatch() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val goal = snapshot.dispatch.goal.trim()
+        val key = snapshot.dispatch.idempotencyKey ?: newIdempotencyKey("dispatch")
+        if (goal.isEmpty()) {
+            _state.update { it.copy(dispatch = it.dispatch.copy(confirmOpen = false, error = "请填写目标描述")) }
+            return
+        }
+
+        _state.update {
+            it.copy(dispatch = it.dispatch.copy(confirmOpen = false, submitting = true, error = null, receipt = null))
+        }
+        writeJob?.cancel()
+        writeJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).dispatch(goal, key)
+            }
+            when (result) {
+                is ApiResult.Success -> {
+                    val receipt = listOfNotNull(
+                        result.value.taskId?.let { "taskId=$it" },
+                        result.value.operationId?.let { "operationId=$it" }
+                    ).joinToString(" · ").ifBlank { "已受理" }
+                    _state.update {
+                        it.copy(
+                            dispatch = DispatchUi(receipt = receipt),
+                            tasks = LoadState.Idle
+                        )
+                    }
+                    if (_state.value.tab == 1) loadTasks()
+                }
+
+                is ApiResult.Failure -> _state.update {
+                    // 失败保留表单与同一个幂等键，便于真正幂等重试
+                    it.copy(
+                        dispatch = it.dispatch.copy(
+                            submitting = false,
+                            error = result.displayMessage(),
+                            idempotencyKey = key
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissDispatchReceipt() {
+        _state.update { it.copy(dispatch = DispatchUi()) }
+    }
+
+    fun requestTaskAction(taskId: String, action: String) {
+        val snapshot = _state.value
+        val gate = capabilityFailureFor(snapshot, "tasks", "任务")
+        if (gate != null) {
+            _state.update { it.copy(write = WriteUi(error = gate)) }
+            return
+        }
+        val version = currentTaskVersion(snapshot)
+        _state.update {
+            it.copy(write = WriteUi(confirm = WriteConfirm.TaskAction(taskId, action, version)))
+        }
+    }
+
+    fun requestApprovalDecision(approvalId: String, decision: String, reason: String, expectedVersion: Int) {
+        val snapshot = _state.value
+        val gate = capabilityFailureFor(snapshot, "approvals", "审批")
+        if (gate != null) {
+            _state.update { it.copy(write = WriteUi(error = gate)) }
+            return
+        }
+        if (decision == "reject" && reason.isBlank()) {
+            _state.update { it.copy(write = WriteUi(error = "拒绝必须填写理由")) }
+            return
+        }
+        _state.update {
+            it.copy(write = WriteUi(confirm = WriteConfirm.Approval(approvalId, decision, reason.trim(), expectedVersion)))
+        }
+    }
+
+    fun cancelWrite() {
+        _state.update { it.copy(write = WriteUi()) }
+    }
+
+    fun confirmWrite() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val confirm = snapshot.write.confirm ?: return
+        _state.update { it.copy(write = it.write.copy(confirm = null, submitting = true, error = null, receipt = null)) }
+
+        writeJob?.cancel()
+        writeJob = viewModelScope.launch {
+            val key = newIdempotencyKey("write")
+            val outcome: String = when (confirm) {
+                is WriteConfirm.TaskAction -> {
+                    val result = withContext(Dispatchers.IO) {
+                        HostApi(connection.hostUrl, currentToken)
+                            .taskAction(confirm.taskId, confirm.action, confirm.expectedVersion, key)
+                    }
+                    when (result) {
+                        is ApiResult.Success -> {
+                            val value = result.value
+                            val receipt = "动作=${value.action} 状态=${value.status}" +
+                                (value.taskVersion?.let { " · taskVersion=$it" } ?: "")
+                            _state.update { it.copy(write = WriteUi(receipt = receipt)) }
+                            openTask(confirm.taskId)
+                            receipt
+                        }
+
+                        is ApiResult.Failure -> {
+                            _state.update { it.copy(write = WriteUi(error = result.displayMessage())) }
+                            result.code
+                        }
+                    }
+                }
+
+                is WriteConfirm.Approval -> {
+                    val result = withContext(Dispatchers.IO) {
+                        HostApi(connection.hostUrl, currentToken).approvalDecision(
+                            confirm.approvalId,
+                            confirm.decision,
+                            confirm.reason,
+                            confirm.expectedVersion,
+                            key
+                        )
+                    }
+                    when (result) {
+                        is ApiResult.Success -> {
+                            val value = result.value
+                            val receipt = "审批=${value.approvalId} 决定=${value.decision} 状态=${value.status}" +
+                                (value.approvalVersion?.let { " · version=$it" } ?: "")
+                            _state.update {
+                                it.copy(write = WriteUi(receipt = receipt), inbox = LoadState.Idle)
+                            }
+                            if (_state.value.tab == 0) loadInbox()
+                            receipt
+                        }
+
+                        is ApiResult.Failure -> {
+                            _state.update { it.copy(write = WriteUi(error = result.displayMessage())) }
+                            result.code
+                        }
+                    }
+                }
+            }
+            if (outcome.isBlank()) return@launch
+        }
+    }
+
+    fun dismissWrite() {
+        _state.update { it.copy(write = WriteUi()) }
+    }
+
+    /** 详情里可用的 expectedVersion；契约未给版本时按 0 处理（服务端会以 VERSION_CONFLICT 拒绝）。 */
+    private fun currentTaskVersion(snapshot: UiState): Int {
+        val detail = (snapshot.taskDetail as? LoadState.Ready)?.value
+        val summary = (snapshot.tasks as? LoadState.Ready)?.value?.items
+            ?.firstOrNull { it.id == snapshot.selectedTaskId }
+        return summary?.version ?: detail?.let { 0 } ?: 0
+    }
+
+    private fun capabilityFailureFor(snapshot: UiState, key: String, label: String): String? {
+        val connection = snapshot.connection as? Connection.Connected ?: return "$label 需要先连接主机"
+        return capabilityFailure(connection, key, label)
+    }
+
+    /** 刷新待发队列条数（UI 徽标用）。 */
+    fun refreshOutboxCount() {
+        val count = runCatching { store.pendingCount() }.getOrDefault(0)
+        _state.update { it.copy(outboxPending = count) }
+    }
+
+    /**
+     * 重放本地待发写队列（幂等键复用）：
+     * - 成功 → 删除条目；
+     * - 网络失败 → 指数退避后再试（条目保留）；
+     * - 业务失败（4xx/5xx 非网络）→ 不自动重试，记审计并丢弃条目，由用户重新操作。
+     */
+    fun flushOutbox() {
+        val connection = _state.value.connection as? Connection.Connected ?: return
+        viewModelScope.launch {
+            val pending = withContext(Dispatchers.IO) { store.pendingWrites() }
+            if (pending.isEmpty()) {
+                refreshOutboxCount()
+                return@launch
+            }
+            val outcomes = withContext(Dispatchers.IO) {
+                pending.map { entry ->
+                    val result = HostApi(connection.hostUrl, currentToken)
+                        .postRaw(entry.path, entry.body, entry.idempotencyKey)
+                    entry to result
+                }
+            }
+            var dropped = 0
+            var rejected = ""
+            outcomes.forEach { (entry, result) ->
+                when (result) {
+                    is ApiResult.Success -> {
+                        store.markWriteSent(entry.id)
+                        store.audit("outbox_sent", entry.path)
+                    }
+
+                    is ApiResult.Failure -> {
+                        if (result.code == "NETWORK") {
+                            store.rescheduleWrite(entry.id, result.message.take(200), entry.attempts + 1)
+                        } else {
+                            store.markWriteSent(entry.id)
+                            store.audit("outbox_rejected", "${entry.path} · ${result.code}")
+                            dropped += 1
+                            rejected = result.code
+                        }
+                    }
+                }
+            }
+            refreshOutboxCount()
+            if (dropped > 0) {
+                _state.update {
+                    it.copy(write = it.write.copy(error = "待发队列有 $dropped 条被宿主拒绝（$rejected），请重新操作"))
+                }
+            }
+            if (outcomes.any { (_, r) -> r is ApiResult.Success }) {
+                if (_state.value.tab == 0) loadInbox() else if (_state.value.tab == 1) loadTasks()
+            }
+        }
+    }
+
+    private fun newIdempotencyKey(kind: String): String {
+        val time = System.currentTimeMillis().toString(36)
+        val random = (1..8).map { (('a'..'z') + ('0'..'9')).random() }.joinToString("")
+        return "app-$kind-$time-$random"
+    }
+
+    /**
+     * 前台探活（G-21）：按 [HealthProbe] 的节奏调 `/health`。
+     * 成功刷新健康与时间；失败指数退避，达阈值后把 connection 标为 offline（能力表仍保留）。
+     * 不做后台周期轮询——离开工作台/断开连接即停止（A19 / ADR 0004）。
+     */
+    private fun startHealthLoop() {
+        healthJob?.cancel()
+        healthProbe.reset()
+        healthJob = viewModelScope.launch {
+            while (isActive) {
+                delay(healthProbe.nextDelayMs())
+                val current = _state.value.connection as? Connection.Connected ?: break
+                val result = withContext(Dispatchers.IO) {
+                    HostApi(current.hostUrl, currentToken).fetchHealth()
+                }
+                val latest = _state.value.connection as? Connection.Connected ?: break
+                if (result is ApiResult.Success) {
+                    val outcome = healthProbe.onSuccess()
+                    _state.update {
+                        it.copy(
+                            connection = latest.copy(
+                                health = result.value,
+                                checkedAt = System.currentTimeMillis(),
+                                offline = false,
+                                probeFailures = 0
+                            )
+                        )
+                    }
+                    store.markSeen("reachable")
+                    if (outcome.becameOnline) {
+                        store.audit("health_recovered")
+                        if (_state.value.tab == 0) loadInbox() else if (_state.value.tab == 1) loadTasks()
+                        flushOutbox()
+                    }
+                } else {
+                    val outcome = healthProbe.onFailure()
+                    store.markSeen("unreachable")
+                    if (outcome.becameOffline) {
+                        store.audit("health_offline", "连续 ${healthProbe.consecutiveFailures} 次探活失败")
+                    }
+                    _state.update {
+                        it.copy(
+                            connection = latest.copy(
+                                offline = outcome.offline,
+                                probeFailures = healthProbe.consecutiveFailures
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureTabLoaded() {
+        val snapshot = _state.value
+        if (snapshot.connection !is Connection.Connected) return
+        when (snapshot.tab) {
+            0 -> if (snapshot.inbox is LoadState.Idle) loadInbox()
+            1 -> if (snapshot.tasks is LoadState.Idle) loadTasks()
+        }
+    }
+
+    private fun capabilityFailure(connection: Connection.Connected, key: String, label: String): String? {
+        val capability = connection.meta.capabilities.firstOrNull { it.key == key }
+            ?: return "$label 能力未在 /meta 中声明"
+        if (capability.status == "ready") return null
+        val reason = capability.reasons.joinToString("、").ifBlank { capability.status }
+        return "$label 能力不可用（$reason）"
+    }
+
+    private fun connect(restoring: Boolean) {
+        val snapshot = _state.value
+
+        val urlCheck = HostUrl.check(snapshot.urlInput)
+        if (urlCheck is HostUrl.Check.Rejected) {
+            if (restoring) {
+                _state.update { it.copy(connection = Connection.Unreachable(snapshot.urlInput.trim(), urlCheck.reason)) }
+            } else {
+                _state.update { it.copy(formError = urlCheck.reason) }
+            }
+            return
+        }
+        val baseUrl = (urlCheck as HostUrl.Check.Ok).baseUrl
+
+        val token = snapshot.tokenInput.trim()
+        if (token.isEmpty()) {
+            if (restoring) {
+                _state.update { it.copy(connection = Connection.Unreachable(baseUrl, "缺少设备 token")) }
+            } else {
+                _state.update { it.copy(formError = "请输入设备 token") }
+            }
+            return
+        }
+
+        connectJob?.cancel()
+        _state.update { it.copy(connection = Connection.Connecting, formError = null) }
+        connectJob = viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                val api = HostApi(baseUrl, token)
+                val meta = api.fetchMeta()
+                if (meta is ApiResult.Failure) {
+                    Outcome.Failed(meta)
+                } else {
+                    @Suppress("UNCHECKED_CAST")
+                    val metaSuccess = meta as ApiResult.Success<HostMeta>
+                    val health = api.fetchHealth()
+                    if (health is ApiResult.Failure) {
+                        Outcome.Failed(health)
+                    } else {
+                        @Suppress("UNCHECKED_CAST")
+                        val healthSuccess = health as ApiResult.Success<HostHealth>
+                        Outcome.Loaded(metaSuccess.value, healthSuccess.value)
+                    }
+                }
+            }
+
+            when (outcome) {
+                is Outcome.Loaded -> {
+                    store.save(baseUrl, token, outcome.meta.hostId, outcome.meta.hostName)
+                    store.markSeen("reachable")
+                    store.audit("connect", "${outcome.meta.hostName} · ${outcome.meta.dshVersion}")
+                    currentToken = token
+                    _state.update {
+                        it.copy(
+                            screen = Screen.Home,
+                            urlInput = baseUrl,
+                            connection = Connection.Connected(
+                                hostUrl = baseUrl,
+                                meta = outcome.meta,
+                                health = outcome.health,
+                                checkedAt = System.currentTimeMillis()
+                            ),
+                            formError = null,
+                            inbox = LoadState.Idle,
+                            tasks = LoadState.Idle,
+                            loadingMoreTasks = false,
+                            loadMoreError = null,
+                            selectedTaskId = null,
+                            taskDetail = LoadState.Idle,
+                            hosts = store.hosts()
+                        )
+                    }
+                    ensureTabLoaded()
+                    startHealthLoop()
+                    refreshOutboxCount()
+                    flushOutbox()
+                }
+
+                is Outcome.Failed -> {
+                    val message = outcome.failure.displayMessage()
+                    store.markSeen("unreachable")
+                    store.audit("connect_failed", message.take(200))
+                    if (restoring || _state.value.screen == Screen.Home) {
+                        _state.update {
+                            it.copy(
+                                screen = Screen.Home,
+                                connection = Connection.Unreachable(baseUrl, message)
+                            )
+                        }
+                    } else {
+                        _state.update {
+                            it.copy(connection = Connection.Idle, formError = message)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private sealed interface Outcome {
+        data class Loaded(val meta: HostMeta, val health: HostHealth) : Outcome
+        data class Failed(val failure: ApiResult.Failure) : Outcome
+    }
+}

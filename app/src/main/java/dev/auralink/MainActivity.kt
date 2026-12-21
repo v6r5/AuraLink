@@ -1,0 +1,87 @@
+package dev.auralink
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.auralink.data.FrontMode
+import dev.auralink.ui.Connection
+import dev.auralink.ui.ConnectScreen
+import dev.auralink.ui.AuraLinkTheme
+import dev.auralink.ui.HomeScreen
+import dev.auralink.ui.Screen
+import dev.auralink.ui.WebScreen
+import dev.auralink.ui.AuraLinkViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AuraLinkTheme {
+                val viewModel: AuraLinkViewModel = viewModel()
+                val state by viewModel.state.collectAsState()
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    when (state.screen) {
+                        Screen.Connect -> ConnectScreen(
+                            state = state,
+                            onUrlChange = viewModel::onUrlChange,
+                            onTokenChange = viewModel::onTokenChange,
+                            onConnect = viewModel::connect
+                        )
+
+                        Screen.Home -> if (state.frontMode == FrontMode.HOST_WEB) {
+                            val hostUrl = (state.connection as? Connection.Connected)?.hostUrl
+                                ?: state.urlInput
+                            WebScreen(
+                                url = hostUrl,
+                                title = "DSH 原生 Web",
+                                onExit = { viewModel.switchFrontMode(FrontMode.NATIVE) }
+                            )
+                        } else {
+                            HomeScreen(
+                            state = state,
+                            onRefresh = viewModel::refresh,
+                            onSwitchHost = viewModel::switchHost,
+                            onEditConnection = viewModel::editConnection,
+                            onDisconnect = viewModel::disconnect,
+                            onSelectTab = viewModel::selectTab,
+                            onRetryInbox = viewModel::loadInbox,
+                            onRetryTasks = viewModel::loadTasks,
+                            onLoadMoreTasks = viewModel::loadMoreTasks,
+                            onOpenTask = viewModel::openTask,
+                            onCloseTask = viewModel::closeTask,
+                            onOpenDispatch = viewModel::openDispatch,
+                            onCloseDispatch = viewModel::closeDispatch,
+                            onDispatchGoalChange = viewModel::onDispatchGoalChange,
+                            onRequestDispatchConfirm = viewModel::requestDispatchConfirm,
+                            onCancelDispatchConfirm = viewModel::cancelDispatchConfirm,
+                            onConfirmDispatch = viewModel::confirmDispatch,
+                            onDismissDispatchReceipt = viewModel::dismissDispatchReceipt,
+                            onRequestTaskAction = viewModel::requestTaskAction,
+                            onRequestApprovalDecision = viewModel::requestApprovalDecision,
+                            onCancelWrite = viewModel::cancelWrite,
+                            onConfirmWrite = viewModel::confirmWrite,
+                            onDismissWrite = viewModel::dismissWrite,
+                            onSwitchFrontMode = viewModel::switchFrontMode,
+                            onChatTextChange = viewModel::onChatTextChange,
+                            onSendChat = viewModel::sendChat,
+                            onFlushOutbox = viewModel::flushOutbox
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

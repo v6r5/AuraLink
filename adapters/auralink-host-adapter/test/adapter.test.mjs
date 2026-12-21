@@ -1,0 +1,761 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createAdapterHandler } from '../lib/handler.js';
+import { apply } from '../index.js';
+
+const READ_TOKEN = 'read-token-0123456789';
+const WRITE_TOKEN = 'write-token-0123456789';
+
+async function startServer(handler) {
+    const server = http.createServer(handler);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const base = `http://127.0.0.1:${port}/host-adapter/v1`;
+    return {
+        base,
+        close: () => new Promise((resolve) => server.close(resolve))
+    };
+}
+
+const handler = createAdapterHandler({
+    hostId: 'host-test',
+    hostKind: 'phone',
+    hostName: 'Test Phone',
+    dshVersion: '0.3.0-rc.2',
+    adapterVersion: '0.1.0',
+    tokens: [
+        { token: READ_TOKEN, scope: 'read' },
+        { token: WRITE_TOKEN, scope: 'write' }
+    ]
+});
+
+const auth = (token = READ_TOKEN, version = '1.0') => ({
+    Authorization: `Bearer ${token}`,
+    'X-Contract-Version': version
+});
+
+test('缺少 token → 401 UNAUTHENTICATED', async () => {
+    const server = await startServer(handler);
+    try {
+        const res = await fetch(`${server.base}/meta`, {
+            headers: { 'X-Contract-Version': '1.0' }
+        });
+        assert.equal(res.status, 401);
+        const body = await res.json();
+        assert.equal(body.error.code, 'UNAUTHENTICATED');
+        assert.equal(body.error.retryable, false);
+        assert.equal(body.data, undefined);
+        assert.equal(res.headers.get('x-contract-version'), '1.0');
+        assert.equal(res.headers.get('cache-control'), 'no-store');
+    } finally {
+        await server.close();
+    }
+});
+
+test('错误 token → 401', async () => {
+    const server = await startServer(handler);
+    try {
+        const res = await fetch(`${server.base}/meta`, { headers: auth('wrong-token-123456') });
+        assert.equal(res.status, 401);
+        assert.equal((await res.json()).error.code, 'UNAUTHENTICATED');
+    } finally {
+        await server.close();
+    }
+});
+
+test('缺少或错误版本的 X-Contract-Version → 400', async () => {
+    const server = await startServer(handler);
+    try {
+        const missing = await fetch(`${server.base}/meta`, {
+            headers: { Authorization: `Bearer ${READ_TOKEN}` }
+        });
+        assert.equal(missing.status, 400);
+        assert.equal((await missing.json()).error.code, 'VALIDATION_FAILED');
+
+        const wrongMajor = await fetch(`${server.base}/meta`, { headers: auth(READ_TOKEN, '2.0') });
+        assert.equal(wrongMajor.status, 400);
+        assert.equal((await wrongMajor.json()).error.code, 'VERSION_UNSUPPORTED');
+
+        const minor = await fetch(`${server.base}/meta`, { headers: auth(READ_TOKEN, '1.3') });
+        assert.equal(minor.status, 200, '同 major 的任意 minor 都应可用');
+    } finally {
+        await server.close();
+    }
+});
+
+test('GET /meta 返回契约外壳与完整能力表（全部 unavailable/UNSUPPORTED）', async () => {
+    const server = await startServer(handler);
+    try {
+        const res = await fetch(`${server.base}/meta`, { headers: auth() });
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.hostId, 'host-test');
+        assert.equal(body.schemaVersion, '1.0');
+        assert.match(body.generatedAt, /^\d{4}-\d{2}-\d{2}T/);
+        assert.equal(body.availability.status, 'ready');
+        assert.deepEqual(body.availability.reasons, []);
+
+        assert.equal(body.data.hostName, 'Test Phone');
+        assert.equal(body.data.hostKind, 'phone');
+        assert.equal(body.data.dshVersion, '0.3.0-rc.2');
+        assert.equal(body.data.adapterVersion, '0.1.0');
+        assert.deepEqual(body.data.contract, { major: 1, minor: 0 });
+
+        const capabilities = body.data.capabilities;
+        assert.ok(Object.keys(capabilities).length >= 20);
+        assert.equal(capabilities.approvals.status, 'unavailable');
+        assert.deepEqual(capabilities.approvals.reasons, ['UNSUPPORTED']);
+        assert.equal(capabilities.approvals.writable, false);
+        assert.equal(Object.keys(capabilities.vibecoding.subcapabilities).length, 7);
+
+        // token 不应出现在响应体里
+        assert.equal(JSON.stringify(body).includes(READ_TOKEN), false);
+    } finally {
+        await server.close();
+    }
+});
+
+test('GET /health 返回 ok 与依赖；依赖异常时降级为 partial', async () => {
+    const okServer = await startServer(handler);
+    try {
+        const res = await fetch(`${okServer.base}/health`, { headers: auth() });
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.data.status, 'ok');
+        assert.deepEqual(body.data.dependencies, [{ name: 'dsh', status: 'ok' }]);
+        assert.equal(body.availability.status, 'ready');
+    } finally {
+        await okServer.close();
+    }
+
+    const degradedHandler = createAdapterHandler({
+        hostId: 'host-test',
+        tokens: [{ token: READ_TOKEN, scope: 'read' }],
+        getDependencies: () => [{ name: 'dsh', status: 'down' }]
+    });
+    const degraded = await startServer(degradedHandler);
+    try {
+        const res = await fetch(`${degraded.base}/health`, { headers: auth() });
+        const body = await res.json();
+        assert.equal(body.data.status, 'degraded');
+        assert.equal(body.availability.status, 'partial');
+        assert.deepEqual(body.availability.reasons, ['UPSTREAM_ERROR']);
+        assert.equal(body.data.status !== 'ok', true);
+    } finally {
+        await degraded.close();
+    }
+});
+
+test('已识别但未实现的契约端点 → 503 CAPABILITY_UNAVAILABLE + UNSUPPORTED', async () => {
+    const server = await startServer(handler);
+    try {
+        const res = await fetch(`${server.base}/inbox`, { headers: auth() });
+        assert.equal(res.status, 503);
+        const body = await res.json();
+        assert.equal(body.error.code, 'CAPABILITY_UNAVAILABLE');
+        assert.equal(body.error.details.reason, 'UNSUPPORTED');
+        assert.equal(body.data, undefined);
+
+        const task = await fetch(`${server.base}/tasks/t_1`, { headers: auth() });
+        assert.equal(task.status, 503);
+    } finally {
+        await server.close();
+    }
+});
+
+test('写端点在未实现前先校验作用域：read token → 403', async () => {
+    const server = await startServer(handler);
+    try {
+        const res = await fetch(`${server.base}/dispatch`, {
+            method: 'POST',
+            headers: { ...auth(), 'content-type': 'application/json' },
+            body: JSON.stringify({ goal: 'x' })
+        });
+        assert.equal(res.status, 403);
+        assert.equal((await res.json()).error.code, 'FORBIDDEN');
+    } finally {
+        await server.close();
+    }
+});
+
+test('未知路径 → 404 NOT_FOUND；非适配层路径 → 404', async () => {
+    const server = await startServer(handler);
+    try {
+        const unknown = await fetch(`${server.base}/no-such-endpoint`, { headers: auth() });
+        assert.equal(unknown.status, 404);
+        assert.equal((await unknown.json()).error.code, 'NOT_FOUND');
+    } finally {
+        await server.close();
+    }
+});
+
+test('插件 apply 注册 prefix 路由，并直接可用', async () => {
+    const routes = [];
+    let disposed = 0;
+    const fakeCtx = {
+        effect(fn) {
+            return fn();
+        },
+        webServer: {
+            register(route) {
+                routes.push(route);
+                return () => {
+                    disposed += 1;
+                };
+            }
+        }
+    };
+
+    apply(fakeCtx, {
+        hostId: 'host-plugin',
+        hostName: 'Plugin Host',
+        tokens: [{ token: READ_TOKEN, scope: 'read' }]
+    });
+
+    assert.equal(routes.length, 1);
+    assert.equal(routes[0].kind, 'prefix');
+    assert.equal(routes[0].path, '/host-adapter/v1');
+    assert.equal(routes[0].auth, 'anonymous');
+    assert.equal(typeof routes[0].handler, 'function');
+
+    const server = await startServer(routes[0].handler);
+    try {
+        const res = await fetch(`${server.base}/meta`, { headers: auth() });
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.data.hostId, 'host-plugin');
+        assert.equal(body.data.hostName, 'Plugin Host');
+        assert.equal(body.data.adapterVersion, '0.1.0');
+    } finally {
+        await server.close();
+    }
+});
+
+test('少于 8 位的 token 被忽略（不可用于鉴权）', async () => {
+    const weak = createAdapterHandler({
+        tokens: [{ token: 'short', scope: 'read' }]
+    });
+    const server = await startServer(weak);
+    try {
+        const res = await fetch(`${server.base}/meta`, {
+            headers: { Authorization: 'Bearer short', 'X-Contract-Version': '1.0' }
+        });
+        assert.equal(res.status, 401);
+    } finally {
+        await server.close();
+    }
+});
+
+// ---------- v0.2：/tasks 与 /tasks/{id}（会话 → 任务） ----------
+
+function fakeSessionQuery() {
+    const sessions = [
+        {
+            header: { id: 's1', createdAt: Date.UTC(2026, 11, 20, 1), cwd: '/sdcard/dsh/项目A' },
+            live: true,
+            persisted: true
+        },
+        {
+            header: { id: 's2', createdAt: Date.UTC(2026, 11, 19, 1), cwd: '/sdcard/dsh/books' },
+            live: false,
+            persisted: true
+        },
+        {
+            header: { id: 's3', createdAt: Date.UTC(2026, 11, 18, 1) },
+            live: false,
+            persisted: true
+        }
+    ];
+    return {
+        listSessions: async () => sessions,
+        readTitleSnapshots: async (ids) =>
+            ids.map((id) =>
+                id === 's1'
+                    ? {
+                          sessionId: id,
+                          status: 'fulfilled',
+                          value: {
+                              session: { id },
+                              title: { title: '修工作台', updatedAt: Date.UTC(2026, 11, 20, 2) }
+                          }
+                      }
+                    : { sessionId: id, status: 'fulfilled', value: { session: { id } } }
+            ),
+        readSurface: async (id) => ({
+            session: { id },
+            events:
+                id === 's1'
+                    ? [
+                          {
+                              seq: 1,
+                              type: 'user/message',
+                              time: Date.UTC(2026, 11, 20, 1, 1),
+                              data: { message: { role: 'user', content: [{ type: 'text', text: '帮我修 bug' }] } }
+                          },
+                          {
+                              seq: 2,
+                              type: 'assistant/message',
+                              time: Date.UTC(2026, 11, 20, 1, 2),
+                              data: {
+                                  message: {
+                                      role: 'assistant',
+                                      content: [{ type: 'text', text: '好的，先看日志' }]
+                                  }
+                              }
+                          },
+                          { seq: 3, type: 'tool/result', time: Date.UTC(2026, 11, 20, 1, 3), data: {} }
+                      ]
+                    : []
+        })
+    };
+}
+
+const tasksHandler = createAdapterHandler({
+    hostId: 'host-tasks',
+    tokens: [{ token: READ_TOKEN, scope: 'read' }],
+    services: { sessionQuery: fakeSessionQuery() }
+});
+
+test('/meta 在 sessionQuery 可用时把 tasks 标为 ready（只读），inbox 仍不可用', async () => {
+    const server = await startServer(tasksHandler);
+    try {
+        const res = await fetch(`${server.base}/meta`, { headers: auth() });
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        const tasks = body.data.capabilities.tasks;
+        assert.equal(tasks.status, 'ready');
+        assert.equal(tasks.writable, false, '写能力未实现，不能声明可写');
+        assert.deepEqual(tasks.reasons, []);
+        assert.equal(body.data.capabilities.inbox.status, 'unavailable');
+        assert.deepEqual(body.data.capabilities.inbox.reasons, ['UNSUPPORTED']);
+        assert.equal(body.data.capabilities.vibecoding.subcapabilities['workflow.projects'].status, 'unavailable');
+    } finally {
+        await server.close();
+    }
+});
+
+test('GET /tasks 把会话映射为 TaskSummary，支持 limit 与 offset 游标', async () => {
+    const server = await startServer(tasksHandler);
+    try {
+        const first = await fetch(`${server.base}/tasks?limit=2`, { headers: auth() });
+        assert.equal(first.status, 200);
+        const firstBody = await first.json();
+        assert.equal(firstBody.availability.status, 'ready');
+        assert.equal(firstBody.data.items.length, 2);
+        const s1 = firstBody.data.items[0];
+        assert.equal(s1.id, 's1');
+        assert.equal(s1.title, '修工作台');
+        assert.equal(s1.status, 'live');
+        assert.equal(s1.projectId, '/sdcard/dsh/项目A');
+        assert.equal(s1.updatedAt, '2026-12-20T02:00:00.000Z');
+        const s2 = firstBody.data.items[1];
+        assert.equal(s2.id, 's2');
+        assert.equal(s2.title, 'books');
+        assert.equal(s2.status, 'persisted');
+        assert.equal(firstBody.data.nextCursor, 'offset:2');
+
+        const second = await fetch(`${server.base}/tasks?limit=2&cursor=offset%3A2`, {
+            headers: auth()
+        });
+        const secondBody = await second.json();
+        assert.equal(secondBody.data.items.length, 1);
+        assert.equal(secondBody.data.items[0].id, 's3');
+        assert.equal(secondBody.data.items[0].title, 's3', '无 cwd/title 时回退到 id');
+        assert.equal(secondBody.data.nextCursor, null);
+
+        const liveOnly = await fetch(`${server.base}/tasks?status=live`, { headers: auth() });
+        const liveBody = await liveOnly.json();
+        assert.deepEqual(liveBody.data.items.map((item) => item.id), ['s1']);
+    } finally {
+        await server.close();
+    }
+});
+
+test('GET /tasks 非法游标 / 非法 limit / agentId 过滤 → 400', async () => {
+    const server = await startServer(tasksHandler);
+    try {
+        const cursor = await fetch(`${server.base}/tasks?cursor=bogus`, { headers: auth() });
+        assert.equal(cursor.status, 400);
+        const cursorBody = await cursor.json();
+        assert.equal(cursorBody.error.code, 'VALIDATION_FAILED');
+        assert.equal(cursorBody.error.details.reason, 'INVALID_CURSOR');
+
+        const limit = await fetch(`${server.base}/tasks?limit=0`, { headers: auth() });
+        assert.equal(limit.status, 400);
+        assert.equal((await limit.json()).error.code, 'VALIDATION_FAILED');
+
+        const agent = await fetch(`${server.base}/tasks?agentId=a1`, { headers: auth() });
+        assert.equal(agent.status, 400);
+        assert.equal((await agent.json()).error.code, 'VALIDATION_FAILED');
+    } finally {
+        await server.close();
+    }
+});
+
+test('GET /tasks/{id} 返回 overview + messages，subtasks/outputs 标 UNSUPPORTED', async () => {
+    const server = await startServer(tasksHandler);
+    try {
+        const res = await fetch(`${server.base}/tasks/s1`, { headers: auth() });
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.availability.status, 'partial');
+        assert.ok(body.availability.reasons.includes('UNSUPPORTED'));
+
+        assert.equal(body.data.overview.availability.status, 'ready');
+        assert.equal(body.data.overview.title, '修工作台');
+        assert.equal(body.data.overview.status, 'live');
+
+        assert.equal(body.data.messages.availability.status, 'ready');
+        assert.equal(body.data.messages.items.length, 2);
+        assert.equal(body.data.messages.items[0].title, '帮我修 bug');
+        assert.equal(body.data.messages.items[0].subtitle.startsWith('user'), true);
+        assert.equal(body.data.messages.items[1].title, '好的，先看日志');
+        assert.equal(body.data.messages.items[1].subtitle.startsWith('assistant'), true);
+
+        for (const key of ['subtasks', 'outputs']) {
+            assert.equal(body.data[key].availability.status, 'unavailable');
+            assert.deepEqual(body.data[key].availability.reasons, ['UNSUPPORTED']);
+            assert.equal(body.data[key].items, null);
+        }
+    } finally {
+        await server.close();
+    }
+});
+
+test('GET /tasks/{未知 id} → 404；/inbox 仍为 503（能力未实现）', async () => {
+    const server = await startServer(tasksHandler);
+    try {
+        const missing = await fetch(`${server.base}/tasks/nope`, { headers: auth() });
+        assert.equal(missing.status, 404);
+        assert.equal((await missing.json()).error.code, 'NOT_FOUND');
+
+        const inbox = await fetch(`${server.base}/inbox`, { headers: auth() });
+        assert.equal(inbox.status, 503);
+        const inboxBody = await inbox.json();
+        assert.equal(inboxBody.error.code, 'CAPABILITY_UNAVAILABLE');
+        assert.equal(inboxBody.error.details.reason, 'UNSUPPORTED');
+    } finally {
+        await server.close();
+    }
+});
+
+test('插件 apply 注入 sessionQuery 后 /tasks 可用', async () => {
+    const routes = [];
+    const fakeCtx = {
+        effect(fn) {
+            return fn();
+        },
+        webServer: {
+            register(route) {
+                routes.push(route);
+                return () => {};
+            }
+        },
+        sessionQuery: fakeSessionQuery()
+    };
+    apply(fakeCtx, { hostId: 'host-plugin-2', tokens: [{ token: READ_TOKEN, scope: 'read' }] });
+    assert.equal(routes.length, 1);
+
+    const server = await startServer(routes[0].handler);
+    try {
+        const meta = await fetch(`${server.base}/meta`, { headers: auth() });
+        const metaBody = await meta.json();
+        assert.equal(metaBody.data.capabilities.tasks.status, 'ready');
+        const tasks = await fetch(`${server.base}/tasks`, { headers: auth() });
+        assert.equal(tasks.status, 200);
+        const tasksBody = await tasks.json();
+        assert.equal(tasksBody.data.items.length, 3);
+    } finally {
+        await server.close();
+    }
+});
+
+// ---------- v0.3 写路径：派活 / 任务动作 ----------
+
+function fakeSessionController() {
+    const calls = { create: [], prompt: [], cancel: [], rename: [], state: [] };
+    return {
+        calls,
+        create: async (request) => {
+            calls.create.push(request);
+            return { sessionId: 's-new' };
+        },
+        prompt: async (request) => {
+            calls.prompt.push(request);
+            return { accepted: true };
+        },
+        cancel: async (request) => {
+            calls.cancel.push(request);
+            return { accepted: true };
+        },
+        rename: async (request) => {
+            calls.rename.push(request);
+            return { title: request.title, seq: 1 };
+        },
+        state: async (request) => {
+            calls.state.push(request);
+            return { cursor: 7, active: true, running: true, queue: [], pendingInput: [] };
+        }
+    };
+}
+
+function makeWriteHandler(controller = fakeSessionController()) {
+    const handler = createAdapterHandler({
+        hostId: 'host-write',
+        tokens: [
+            { token: READ_TOKEN, scope: 'read' },
+            { token: WRITE_TOKEN, scope: 'write' }
+        ],
+        services: { sessionQuery: fakeSessionQuery(), sessionController: controller }
+    });
+    return { handler, controller };
+}
+
+const postDispatch = (base, body, key, token = WRITE_TOKEN) =>
+    fetch(`${base}/dispatch`, {
+        method: 'POST',
+        headers: {
+            ...auth(token),
+            ...(token === WRITE_TOKEN ? { 'content-type': 'application/json' } : {}),
+            ...(key ? { 'Idempotency-Key': key } : {})
+        },
+        body: JSON.stringify(body)
+    });
+
+test('/meta 在接上 sessionController 后声明 dispatch 可写、tasks 可写', async () => {
+    const { handler } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        const res = await fetch(`${server.base}/meta`, { headers: auth() });
+        const body = await res.json();
+        assert.equal(body.data.capabilities.dispatch.status, 'ready');
+        assert.equal(body.data.capabilities.dispatch.writable, true);
+        assert.equal(body.data.capabilities.tasks.writable, true);
+        assert.equal(body.data.capabilities.approvals.status, 'unavailable');
+        assert.deepEqual(body.data.capabilities.approvals.reasons, ['UNSUPPORTED']);
+    } finally {
+        await server.close();
+    }
+});
+
+test('POST /dispatch：read token → 403；缺 Idempotency-Key → 400 IDEMPOTENCY_KEY_REQUIRED', async () => {
+    const { handler, controller } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        const forbidden = await postDispatch(server.base, { goal: '修 bug' }, 'k-1', READ_TOKEN);
+        assert.equal(forbidden.status, 403);
+        assert.equal((await forbidden.json()).error.code, 'FORBIDDEN');
+
+        const noKey = await postDispatch(server.base, { goal: '修 bug' }, null);
+        assert.equal(noKey.status, 400);
+        const noKeyBody = await noKey.json();
+        assert.equal(noKeyBody.error.code, 'VALIDATION_FAILED');
+        assert.equal(noKeyBody.error.details.reason, 'IDEMPOTENCY_KEY_REQUIRED');
+        assert.equal(controller.calls.create.length, 0, '未通过校验不得创建会话');
+    } finally {
+        await server.close();
+    }
+});
+
+test('POST /dispatch：创建会话 + 投提示词，返回 taskId；同键同体重放返回首次响应', async () => {
+    const { handler, controller } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        const first = await postDispatch(server.base, { goal: '  把收件箱做出来  ', title: '收件箱' }, 'k-dispatch-1');
+        assert.equal(first.status, 201);
+        const firstBody = await first.json();
+        assert.equal(firstBody.data.taskId, 's-new');
+        assert.equal(firstBody.availability.status, 'ready');
+        assert.equal(controller.calls.create.length, 1);
+        assert.equal(controller.calls.prompt.length, 1);
+        assert.equal(controller.calls.prompt[0].sessionId, 's-new');
+        assert.equal(controller.calls.prompt[0].mode, 'queue');
+        assert.deepEqual(controller.calls.prompt[0].content, [{ type: 'text', text: '把收件箱做出来' }]);
+        assert.equal(controller.calls.rename[0].title, '收件箱');
+
+        const replay = await postDispatch(server.base, { goal: '把收件箱做出来', title: '收件箱' }, 'k-dispatch-1');
+        assert.equal(replay.status, 201);
+        assert.equal(replay.headers.get('idempotency-replayed'), 'true');
+        assert.equal((await replay.json()).data.taskId, 's-new');
+        assert.equal(controller.calls.create.length, 1, '重放不得再建会话');
+    } finally {
+        await server.close();
+    }
+});
+
+test('POST /dispatch：同键异体 → 409 CONFLICT IDEMPOTENCY_KEY_REUSED', async () => {
+    const { handler } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        await postDispatch(server.base, { goal: '任务 A' }, 'k-dispatch-2');
+        const conflict = await postDispatch(server.base, { goal: '任务 B' }, 'k-dispatch-2');
+        assert.equal(conflict.status, 409);
+        const body = await conflict.json();
+        assert.equal(body.error.code, 'CONFLICT');
+        assert.equal(body.error.details.reason, 'IDEMPOTENCY_KEY_REUSED');
+    } finally {
+        await server.close();
+    }
+});
+
+test('POST /dispatch：goal 必填 / 超长 / 未知字段 → 400 带原因码', async () => {
+    const { handler, controller } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        const empty = await postDispatch(server.base, { goal: '   ' }, 'k-g-1');
+        assert.equal(empty.status, 400);
+        assert.equal((await empty.json()).error.details.reason, 'GOAL_REQUIRED');
+
+        const long = await postDispatch(server.base, { goal: 'x'.repeat(2001) }, 'k-g-2');
+        assert.equal(long.status, 400);
+        assert.equal((await long.json()).error.details.reason, 'GOAL_TOO_LONG');
+
+        const unknown = await postDispatch(server.base, { goal: '合法', budget: 10 }, 'k-g-3');
+        assert.equal(unknown.status, 400);
+        assert.equal((await unknown.json()).error.code, 'UNSUPPORTED_FIELD');
+
+        assert.equal(controller.calls.create.length, 0);
+    } finally {
+        await server.close();
+    }
+});
+
+test('POST /dispatch：宿主拒收提示词 → 502，且不落幂等回执（可重试）', async () => {
+    const controller = fakeSessionController();
+    controller.prompt = async () => {
+        throw new Error('agent busy');
+    };
+    const { handler } = makeWriteHandler(controller);
+    const server = await startServer(handler);
+    try {
+        const failed = await postDispatch(server.base, { goal: '会失败的任务' }, 'k-fail-1');
+        assert.equal(failed.status, 502);
+        const body = await failed.json();
+        assert.equal(body.error.code, 'UPSTREAM_UNAVAILABLE');
+        assert.equal(body.error.details.taskId, 's-new');
+        assert.equal(failed.headers.get('idempotency-replayed'), null);
+    } finally {
+        await server.close();
+    }
+});
+
+const postAction = (base, taskId, body, key, token = WRITE_TOKEN) =>
+    fetch(`${base}/tasks/${taskId}/actions`, {
+        method: 'POST',
+        headers: {
+            ...auth(token),
+            'content-type': 'application/json',
+            ...(key ? { 'Idempotency-Key': key } : {})
+        },
+        body: JSON.stringify(body)
+    });
+
+test('POST /tasks/{id}/actions：stop 取消回合并回 taskVersion', async () => {
+    const { handler, controller } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        const res = await postAction(server.base, 's1', { action: 'stop', expectedVersion: 7 }, 'k-stop-1');
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.data.taskId, 's1');
+        assert.equal(body.data.action, 'stop');
+        assert.equal(body.data.taskVersion, 7);
+        assert.equal(controller.calls.cancel.length, 1);
+        assert.equal(controller.calls.cancel[0].sessionId, 's1');
+
+        const replay = await postAction(server.base, 's1', { action: 'stop', expectedVersion: 7 }, 'k-stop-1');
+        assert.equal(replay.status, 200);
+        assert.equal(replay.headers.get('idempotency-replayed'), 'true');
+        assert.equal(controller.calls.cancel.length, 1, '重放不得再取消一次');
+    } finally {
+        await server.close();
+    }
+});
+
+test('POST /tasks/{id}/actions：版本不一致 → 409 VERSION_CONFLICT；pause → 503；缺版本 → 400', async () => {
+    const { handler, controller } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        const conflict = await postAction(server.base, 's1', { action: 'stop', expectedVersion: 3 }, 'k-c-1');
+        assert.equal(conflict.status, 409);
+        const conflictBody = await conflict.json();
+        assert.equal(conflictBody.error.code, 'CONFLICT');
+        assert.equal(conflictBody.error.details.reason, 'VERSION_CONFLICT');
+        assert.equal(conflictBody.error.details.currentVersion, 7);
+        assert.equal(controller.calls.cancel.length, 0, '版本冲突不得取消');
+
+        const pause = await postAction(server.base, 's1', { action: 'pause', expectedVersion: 7 }, 'k-p-1');
+        assert.equal(pause.status, 503);
+        assert.equal((await pause.json()).error.details.reason, 'UNSUPPORTED');
+
+        const missingVersion = await postAction(server.base, 's1', { action: 'stop' }, 'k-m-1');
+        assert.equal(missingVersion.status, 400);
+        assert.equal(
+            (await missingVersion.json()).error.details.reason,
+            'EXPECTED_VERSION_REQUIRED'
+        );
+
+        const notFound = await postAction(server.base, 'nope', { action: 'stop', expectedVersion: 7 }, 'k-n-1');
+        assert.equal(notFound.status, 404);
+    } finally {
+        await server.close();
+    }
+});
+
+// ---------- 契约 minor 扩展：追加消息 ----------
+
+const postMessage = (base, taskId, body, key, token = WRITE_TOKEN) =>
+    fetch(`${base}/tasks/${taskId}/messages`, {
+        method: 'POST',
+        headers: {
+            ...auth(token),
+            'content-type': 'application/json',
+            ...(key ? { 'Idempotency-Key': key } : {})
+        },
+        body: JSON.stringify(body)
+    });
+
+test('POST /tasks/{id}/messages：投递消息到既有会话，同键同体重放不重复投递', async () => {
+    const { handler, controller } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        const res = await postMessage(server.base, 's1', { text: '接着做第二步' }, 'k-msg-1');
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.data.taskId, 's1');
+        assert.equal(body.data.accepted, true);
+        assert.equal(controller.calls.prompt.length, 1);
+        assert.deepEqual(controller.calls.prompt[0].content, [{ type: 'text', text: '接着做第二步' }]);
+        assert.equal(controller.calls.prompt[0].mode, 'queue');
+
+        const replay = await postMessage(server.base, 's1', { text: '接着做第二步' }, 'k-msg-1');
+        assert.equal(replay.headers.get('idempotency-replayed'), 'true');
+        assert.equal(controller.calls.prompt.length, 1, '重放不得重复投递');
+    } finally {
+        await server.close();
+    }
+});
+
+test('POST /tasks/{id}/messages：缺 text → 400；缺幂等键 → 400；read token → 403；未知任务 → 404', async () => {
+    const { handler, controller } = makeWriteHandler();
+    const server = await startServer(handler);
+    try {
+        const empty = await postMessage(server.base, 's1', { text: '   ' }, 'k-msg-2');
+        assert.equal(empty.status, 400);
+        assert.equal((await empty.json()).error.details.reason, 'MESSAGE_REQUIRED');
+
+        const noKey = await postMessage(server.base, 's1', { text: '你好' }, null);
+        assert.equal(noKey.status, 400);
+        assert.equal((await noKey.json()).error.details.reason, 'IDEMPOTENCY_KEY_REQUIRED');
+
+        const forbidden = await postMessage(server.base, 's1', { text: '你好' }, 'k-msg-3', READ_TOKEN);
+        assert.equal(forbidden.status, 403);
+
+        const notFound = await postMessage(server.base, 'nope', { text: '你好' }, 'k-msg-4');
+        assert.equal(notFound.status, 404);
+        assert.equal(controller.calls.prompt.length, 0);
+    } finally {
+        await server.close();
+    }
+});

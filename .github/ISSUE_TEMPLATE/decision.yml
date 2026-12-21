@@ -1,0 +1,29 @@
+name: Decision（ADR）
+description: 需要拍板的架构或范围决定
+labels: ["decision"]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: 背景
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: 选项与取舍
+      description: 至少两个选项，各自代价与失效条件。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 影响面与回滚
+    validations:
+      required: true

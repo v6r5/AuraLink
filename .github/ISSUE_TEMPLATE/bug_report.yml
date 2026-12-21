@@ -1,0 +1,37 @@
+name: Bug（带门禁与证据）
+description: 缺陷报告
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 证据（截图 / 日志 / CI 链接 / 设备与版本）
+    validations:
+      required: true
+  - type: dropdown
+    id: gate
+    attributes:
+      label: 关联门禁
+      options:
+        - G4 工程骨架
+        - G5 只读投影
+        - G6 写路径
+        - G7 运行时
+        - G8 验收
+        - G9 发布
+        - G10 回滚
+        - 其他
+    validations:
+      required: true
