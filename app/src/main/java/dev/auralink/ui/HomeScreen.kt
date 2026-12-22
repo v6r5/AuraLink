@@ -1616,6 +1616,17 @@ private fun MineTab(
             }
         }
 
+        SectionCard("关于 / 自检") {
+            val ctx = LocalContext.current
+            val appVer = remember {
+                runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "—"
+            }
+            Text("应用版本：" + appVer, style = MaterialTheme.typography.bodySmall)
+            Text("宿主：" + meta.hostName + " · DSH " + meta.dshVersion, style = MaterialTheme.typography.bodySmall)
+            Text("适配层 " + meta.adapterVersion + " · 契约 v" + meta.contractMajor + "." + meta.contractMinor, style = MaterialTheme.typography.bodySmall)
+            Text("本地主机 " + hosts.size + " 个 · 待发队列 " + outboxPending + " 条", style = MaterialTheme.typography.bodySmall)
+        }
+
         SectionCard("外部应用") {
             ParkInline(
                 state = parkState,
