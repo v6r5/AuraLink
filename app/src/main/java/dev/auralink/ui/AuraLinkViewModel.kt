@@ -1,6 +1,8 @@
 package dev.auralink.ui
 
 import android.app.Application
+import android.content.Intent
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.auralink.data.ApiResult
@@ -32,6 +34,11 @@ import dev.auralink.data.ModelInfo
 import dev.auralink.data.ProviderInfo
 import dev.auralink.data.UsageInfo
 import dev.auralink.data.Persona
+import dev.auralink.data.ParkApps
+import dev.auralink.data.ParkFailure
+import dev.auralink.data.ParkInstaller
+import dev.auralink.data.ParkState
+import dev.auralink.data.chooseAbi
 import dev.auralink.data.PetPrefs
 import dev.auralink.data.PetSkinCatalog
 import dev.auralink.data.PetUi
@@ -132,6 +139,12 @@ data class UiState(
     val emotion: LoadState<Emotion> = LoadState.Idle,
     /** v0.11.2 模型与用量只读投影。 */
     val modelsView: LoadState<ModelsOverview> = LoadState.Idle,
+    /** v0.11.3 外部应用入口：状态只来自真实探测。 */
+    val parkState: ParkState = ParkState.NotInstalled,
+    val parkBusy: Boolean = false,
+    val parkMessage: String? = null,
+    /** 是否内置了发布清单（缺省 false：不伪造下载地址）。 */
+    val parkHasManifest: Boolean = false,
     /** 宠物本机外观偏好；真实人格/情绪只来自宿主 persona/emotion 只读投影。 */
     val pet: PetUi = PetUi(),
     /** v0.11.1 多线路候选：当前主机的线路（只来自 host_lines 表）。 */
@@ -224,6 +237,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private val store = HostStore(application)
     private val uiPrefs = UiPrefs(application)
     private val petPrefs = PetPrefs(application)
+    private val parkInstaller = ParkInstaller(application)
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -239,6 +253,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var personaJob: Job? = null
     private var emotionJob: Job? = null
     private var modelsJob: Job? = null
+    private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
     /** 只保存在内存里，不进 UiState（避免被日志/状态快照带出）。 */
@@ -1522,6 +1537,123 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                     modelsView = if (outcome is String) LoadState.Failed(outcome) else LoadState.Ready(outcome as ModelsOverview)
                 )
             }
+        }
+    }
+
+    // ---------- v0.11.3 外部应用入口：状态探测 / 安装 / 打开 / 卸载 ----------
+
+    /** 实测目标应用状态（进入页面 / 返回时调用；不缓存旧值）。 */
+    fun refreshParkState() {
+        val context = getApplication<Application>()
+        val state = runCatching { parkInstaller.stateOf(context) }
+            .getOrElse { ParkState.Error(ParkFailure.Unknown.code, it.message) }
+        val hasManifest = runCatching { parkInstaller.hasManifest(context) }.getOrDefault(false)
+        _state.update {
+            if (it.parkBusy) it.copy(parkHasManifest = hasManifest)
+            else it.copy(parkState = state, parkHasManifest = hasManifest)
+        }
+    }
+
+    /**
+     * 安装：下载 → 校验 → 交系统安装器。清单缺失 / 未授权未知来源 / 空间不足均在开始前拦下。
+     * 单飞（busy 期间忽略重复点击）。
+     */
+    fun installPark() {
+        val snapshot = _state.value
+        if (snapshot.parkBusy) return
+        val context = getApplication<Application>()
+
+        if (!parkInstaller.hasManifest(context)) {
+            _state.update {
+                it.copy(
+                    parkState = ParkState.Error(ParkFailure.ManifestMissing.code, "未配置发布清单"),
+                    parkMessage = "assets/" + ParkApps.ASSET_NAME + " 不存在，无法下载安装"
+                )
+            }
+            return
+        }
+        if (!parkInstaller.canRequestPackageInstalls(context)) {
+            _state.update {
+                it.copy(
+                    parkState = ParkState.Error(ParkFailure.NeedPermissionCode, "需要先允许安装未知来源应用"),
+                    parkMessage = "已打开系统设置，请允许「安装未知应用」后返回重试"
+                )
+            }
+            runCatching {
+                context.startActivity(
+                    parkInstaller.requestInstallPermissionIntent(context)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+
+        _state.update { it.copy(parkBusy = true, parkMessage = null, parkState = ParkState.Downloading(0)) }
+        parkJob?.cancel()
+        parkJob = viewModelScope.launch {
+            try {
+                val release = withContext(Dispatchers.IO) { parkInstaller.readManifest(context) }
+                val abi = chooseAbi(Build.SUPPORTED_ABIS.toList(), release).getOrElse { throw it }
+                val apk = withContext(Dispatchers.IO) {
+                    parkInstaller.download(context, abi) { percent ->
+                        _state.update { state ->
+                            if (state.parkBusy) state.copy(parkState = ParkState.Downloading(percent)) else state
+                        }
+                    }
+                }
+                _state.update { it.copy(parkState = ParkState.Installing) }
+                withContext(Dispatchers.Main) {
+                    parkInstaller.install(context, apk) { ok, message ->
+                        _state.update { state ->
+                            state.copy(
+                                parkBusy = false,
+                                parkMessage = if (ok) (message ?: "已交给系统安装器") else message,
+                                parkState = if (ok) state.parkState
+                                else ParkState.Error(ParkFailure.InstallFailed.code, message)
+                            )
+                        }
+                        // 安装确认返回后不乐观标记已安装，交给真实探测。
+                        refreshParkState()
+                    }
+                }
+            } catch (error: ParkFailure) {
+                _state.update {
+                    it.copy(
+                        parkBusy = false,
+                        parkState = ParkState.Error(error.code, error.message),
+                        parkMessage = error.message
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        parkBusy = false,
+                        parkState = ParkState.Error(ParkFailure.Unknown.code, error.message),
+                        parkMessage = error.message ?: "安装失败"
+                    )
+                }
+            }
+        }
+    }
+
+    /** 打开目标应用（未安装返回提示，不抛）。 */
+    fun openPark() {
+        val context = getApplication<Application>()
+        val ok = runCatching { parkInstaller.launch(context) }.getOrDefault(false)
+        if (!ok) {
+            _state.update { it.copy(parkMessage = "未能启动：可能尚未安装") }
+        }
+    }
+
+    /** 卸载：只发系统卸载 intent，不走静默删除。 */
+    fun uninstallPark() {
+        val context = getApplication<Application>()
+        runCatching {
+            context.startActivity(
+                parkInstaller.uninstallIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { error ->
+            _state.update { it.copy(parkMessage = error.message ?: "无法打开系统卸载器") }
         }
     }
 

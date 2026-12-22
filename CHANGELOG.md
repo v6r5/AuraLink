@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### v0.11.3 外部应用入口（引导安装）
+- 新增 `ParkApps`（纯逻辑，无 `android.*`）：目标包名、下载白名单（仅 `https://github.com/.../releases/download/...`）、清单解析（缺字段即抛，不造假）、ABI 择优、SHA-256 校验（长度非 64 一律不匹配）、存储预检（≥2×体积）、四态文案
+- 新增 `ParkInstaller`（Android 侧）：`PackageManager` 真实四态探测 / 下载边写边算摘要 / 失败删文件 / FileProvider 交系统安装器 / 系统卸载 intent / 未知来源授权 intent / 读取外置清单（缺失 → `MANIFEST_MISSING`）
+- `AuraLinkViewModel`：`refreshParkState/installPark/openPark/uninstallPark`，单飞、进度回调、失败细分错误码；不乐观标记已安装，回执后交真实探测
+- UI：`ParkScreen` 独立页 + 「我的」`ParkInline` 卡片（四态一致）；下载/安装/卸载状态可见，卸载二次确认
+- 清单 `assets/park-release.json` **不内置**：无真实发布信息时显示「未配置清单」，主按钮置灰
+- Manifest：`REQUEST_INSTALL_PACKAGES` + FileProvider（仅暴露 `cache/park/`）
+- 测试：`ParkAppsTest` 8 条（JVM 153 → **161/161**）；ADR 0009、`SPEC-v0.11.3.md`、`acceptance-v0.11.3.md`
+
 ### v0.11.2 模型 / 线路 / 用量只读投影
 - 适配层接线契约既有 4 端点：`GET /providers`（仅名称/状态/类型/说明，**不含密钥**）、`GET /models`、`GET /usage`、`GET`+`PUT `/model-selection`（`scope` 必填；PUT 需 `Idempotency-Key` + `expectedVersion`，幂等重放、`VERSION_CONFLICT`→409、`SCOPE_NOT_DECLARED`/`LEVEL_NOT_ALLOWED`→400、`GLOBAL_SCOPE_FORBIDDEN`→403）
 - 新增 provider 注入：`providersProvider`/`modelsProvider`/`usageProvider`（需 `get()`）与 `modelSelectionProvider`（需 `get()`+`put()`）；注入才 ready，否则 `NO_PROVIDER` 降级

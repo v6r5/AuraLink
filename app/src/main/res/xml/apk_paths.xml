@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 仅暴露 cache/park 下的下载产物给系统安装器 -->
+    <cache-path name="park" path="park/" />
+</paths>

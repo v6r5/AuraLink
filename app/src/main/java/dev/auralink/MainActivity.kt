@@ -113,7 +113,11 @@ class MainActivity : ComponentActivity() {
                             onPetSkinChange = viewModel::setPetSkin,
                             onRefreshPet = viewModel::refreshPetData,
                             onRefreshMemory = viewModel::loadMemory,
-                            onDismissLineNotice = viewModel::dismissLineNotice
+                            onDismissLineNotice = viewModel::dismissLineNotice,
+                            onParkInstall = viewModel::installPark,
+                            onParkOpen = viewModel::openPark,
+                            onParkUninstall = viewModel::uninstallPark,
+                            onParkRefresh = viewModel::refreshParkState
                             )
                         }
                     }

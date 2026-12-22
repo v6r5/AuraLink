@@ -56,6 +56,8 @@ import dev.auralink.data.FrontMode
 import dev.auralink.data.HostLine
 import dev.auralink.data.HostLines
 import dev.auralink.data.HostProfile
+import dev.auralink.data.ParkApps
+import dev.auralink.data.ParkState
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.Capability
@@ -148,7 +150,11 @@ fun HomeScreen(
     onPetSkinChange: (String) -> Unit = {},
     onRefreshPet: () -> Unit = {},
     onRefreshMemory: () -> Unit = {},
-    onDismissLineNotice: () -> Unit = {}
+    onDismissLineNotice: () -> Unit = {},
+    onParkInstall: () -> Unit = {},
+    onParkOpen: () -> Unit = {},
+    onParkUninstall: () -> Unit = {},
+    onParkRefresh: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -284,7 +290,11 @@ fun HomeScreen(
                 onPetNameChange = onPetNameChange,
                 onPetSkinChange = onPetSkinChange,
                 onRefreshMemory = onRefreshMemory,
-                onDismissLineNotice = onDismissLineNotice
+                onDismissLineNotice = onDismissLineNotice,
+                onParkInstall = onParkInstall,
+                onParkOpen = onParkOpen,
+                onParkUninstall = onParkUninstall,
+                onParkRefresh = onParkRefresh
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -341,7 +351,11 @@ private fun ConnectedContent(
     onPetNameChange: (String) -> Unit,
     onPetSkinChange: (String) -> Unit,
     onRefreshMemory: () -> Unit,
-    onDismissLineNotice: () -> Unit
+    onDismissLineNotice: () -> Unit,
+    onParkInstall: () -> Unit,
+    onParkOpen: () -> Unit,
+    onParkUninstall: () -> Unit,
+    onParkRefresh: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -449,6 +463,14 @@ private fun ConnectedContent(
                     hosts = state.hosts,
                     lines = state.lines,
                     modelsView = state.modelsView,
+                    parkState = state.parkState,
+                    parkBusy = state.parkBusy,
+                    parkMessage = state.parkMessage,
+                    parkHasManifest = state.parkHasManifest,
+                    onParkInstall = onParkInstall,
+                    onParkOpen = onParkOpen,
+                    onParkUninstall = onParkUninstall,
+                    onParkRefresh = onParkRefresh,
                     frontMode = state.frontMode,
                     outboxPending = state.outboxPending,
                     onFlushOutbox = onFlushOutbox,
@@ -1469,6 +1491,14 @@ private fun MineTab(
     hosts: List<HostProfile>,
     lines: List<HostLine>,
     modelsView: LoadState<ModelsOverview>,
+    parkState: ParkState,
+    parkBusy: Boolean,
+    parkMessage: String?,
+    parkHasManifest: Boolean,
+    onParkInstall: () -> Unit,
+    onParkOpen: () -> Unit,
+    onParkUninstall: () -> Unit,
+    onParkRefresh: () -> Unit,
     frontMode: FrontMode,
     outboxPending: Int,
     onFlushOutbox: () -> Unit,
@@ -1560,6 +1590,19 @@ private fun MineTab(
                     HostRow(host = host, isCurrent = isCurrent, onSwitch = { onSwitchHost(host.id) })
                 }
             }
+        }
+
+        SectionCard("外部应用") {
+            ParkInline(
+                state = parkState,
+                busy = parkBusy,
+                message = parkMessage,
+                hasManifest = parkHasManifest,
+                onInstall = onParkInstall,
+                onOpen = onParkOpen,
+                onUninstall = onParkUninstall,
+                onRefresh = onParkRefresh
+            )
         }
 
         SectionCard("模型与用量") {
@@ -2310,4 +2353,63 @@ internal fun writeTarget(connection: Connection?): String? {
     val connected = connection as? Connection.Connected ?: return null
     val line = connected.lineLabel.ifBlank { connected.lineKind }.ifBlank { "默认线路" }
     return "${connected.meta.hostName} · $line（${instanceBadge(connected.hostUrl)}）"
+}
+
+/** v0.11.3 外部应用卡片：状态 + 主按钮，与 ParkScreen 四态一致。 */
+@Composable
+internal fun ParkInline(
+    state: ParkState,
+    busy: Boolean,
+    message: String?,
+    hasManifest: Boolean,
+    onInstall: () -> Unit,
+    onOpen: () -> Unit,
+    onUninstall: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    Text(
+        text = state.describe(),
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold
+    )
+    if (!hasManifest) {
+        Text(
+            text = "未配置发布清单（assets/" + ParkApps.ASSET_NAME + "），无法下载安装",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    if (message != null) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    when (state) {
+        is ParkState.Installed -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onOpen, enabled = !busy, modifier = Modifier.weight(1f)) { Text("打开") }
+            OutlinedButton(onClick = onUninstall, enabled = !busy, modifier = Modifier.weight(1f)) { Text("卸载") }
+        }
+
+        is ParkState.Downloading, ParkState.Installing -> Button(
+            onClick = {},
+            enabled = false,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(state.describe()) }
+
+        is ParkState.Error -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onRefresh, enabled = !busy, modifier = Modifier.weight(1f)) { Text("重试") }
+            if (hasManifest) {
+                OutlinedButton(onClick = onInstall, enabled = !busy, modifier = Modifier.weight(1f)) { Text("安装") }
+            }
+        }
+
+        ParkState.NotInstalled -> Button(
+            onClick = onInstall,
+            enabled = !busy && hasManifest,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(if (hasManifest) "安装" else "未配置清单") }
+    }
 }
