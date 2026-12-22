@@ -312,6 +312,12 @@ data class FeedbackDetail(
     val updatedAt: String? = null
 )
 
+// ---------- v0.17 反馈附件 / 诊断导出（写，adapter-first） ----------
+
+data class AttachmentResult(val attachmentId: String)
+
+data class DiagnosticsExportResult(val exportId: String, val status: String? = null)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -505,6 +511,36 @@ class HostApi(
             body = body,
             idempotencyKey = idempotencyKey
         ) { data, _ -> FeedbackCreateResult(id = data.optString("id", ""), status = data.optString("status", "").takeIf { it.isNotBlank() }) }
+    }
+
+    /** v0.17 上传反馈附件（写；需 Idempotency-Key；适配层先行）。 */
+    fun uploadFeedbackAttachment(
+        ticketId: String,
+        fileName: String,
+        size: Long,
+        sha256: String,
+        idempotencyKey: String
+    ): ApiResult<AttachmentResult> {
+        val body = JSONObject()
+            .put("ticketId", ticketId)
+            .put("fileName", fileName)
+            .put("size", size)
+            .put("sha256", sha256)
+        return post(
+            url = "$baseUrl$ADAPTER_PREFIX/feedback/attachments",
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseAttachmentResult(data) }
+    }
+
+    /** v0.17 导出诊断包（写；需 Idempotency-Key；适配层先行）。 */
+    fun exportDiagnostics(scope: String, idempotencyKey: String): ApiResult<DiagnosticsExportResult> {
+        val body = JSONObject().put("scope", scope)
+        return post(
+            url = "$baseUrl$ADAPTER_PREFIX/diagnostics/export",
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseDiagnosticsExport(data) }
     }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
@@ -1157,6 +1193,15 @@ internal fun parseFeedbackDetail(data: JSONObject): FeedbackDetail = FeedbackDet
     severity = data.optString("severity", "").takeIf { it.isNotBlank() },
     description = data.optString("description", "").takeIf { it.isNotBlank() },
     updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
+)
+
+internal fun parseAttachmentResult(data: JSONObject): AttachmentResult = AttachmentResult(
+    attachmentId = data.optString("attachmentId", "").ifBlank { data.optString("id", "") }
+)
+
+internal fun parseDiagnosticsExport(data: JSONObject): DiagnosticsExportResult = DiagnosticsExportResult(
+    exportId = data.optString("exportId", "").ifBlank { data.optString("id", "") },
+    status = data.optString("status", "").takeIf { it.isNotBlank() }
 )
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {
