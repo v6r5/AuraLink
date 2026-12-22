@@ -50,6 +50,7 @@ import dev.auralink.data.BackupInfo
 import dev.auralink.data.SecurityItem
 import dev.auralink.data.LibraryItem
 import dev.auralink.data.NotificationSettings
+import dev.auralink.data.MemoryPolicies
 import dev.auralink.data.FeaturePreset
 import dev.auralink.data.FeatureCatalog
 import dev.auralink.data.FeedbackDetail
@@ -160,6 +161,9 @@ data class UiState(
     /** v0.11 记忆 / 人格 / 情绪只读投影；只来自宿主，不在 App 侧推算。 */
     val memory: LoadState<MemoryPage> = LoadState.Idle,
     val memorySaveMessage: String? = null,
+    /** v1.2 记忆导入回执与策略投影。 */
+    val memoryImportMessage: String? = null,
+    val memoryPoliciesView: LoadState<MemoryPolicies> = LoadState.Idle,
     val persona: LoadState<Persona> = LoadState.Idle,
     val emotion: LoadState<Emotion> = LoadState.Idle,
     /** v0.11.2 模型与用量只读投影。 */
@@ -1575,6 +1579,41 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 }
                 is ApiResult.Failure -> _state.update { it.copy(memorySaveMessage = result.displayMessage()) }
             }
+        }
+    }
+
+    /** v1.2 记忆导入（写）：按行拆分内容，幂等键；成功后重读记忆。 */
+    fun importMemories(text: String) {
+        val contents = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (contents.isEmpty()) { _state.update { it.copy(memoryImportMessage = "导入内容不能为空") }; return }
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "memory-write", "记忆写入")
+        if (gate != null) { _state.update { it.copy(memoryImportMessage = gate) }; return }
+        val key = newIdempotencyKey("memimport")
+        _state.update { it.copy(memoryImportMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).importMemories(contents, null, key) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> {
+                    _state.update { it.copy(memoryImportMessage = "已导入 " + result.value.written + " 条") }
+                    loadMemory()
+                }
+                is ApiResult.Failure -> _state.update { it.copy(memoryImportMessage = result.displayMessage()) }
+            }
+        }
+    }
+
+    /** v1.2 记忆策略读（能力 memory-write）。 */
+    fun loadMemoryPolicies() {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "memory-write", "记忆写入")
+        if (gate != null) { _state.update { it.copy(memoryPoliciesView = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(memoryPoliciesView = LoadState.Loading) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchMemoryPolicies() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(memoryPoliciesView = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
         }
     }
 

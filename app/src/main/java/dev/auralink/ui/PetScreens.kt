@@ -37,6 +37,7 @@ import dev.auralink.data.CapabilityLabels
 import dev.auralink.data.Emotion
 import dev.auralink.data.MemoryItem
 import dev.auralink.data.MemoryPage
+import dev.auralink.data.MemoryPolicies
 import dev.auralink.data.Persona
 import dev.auralink.data.PetSkin
 import dev.auralink.data.PetSkinCatalog
@@ -398,7 +399,11 @@ internal fun MemoryRouteView(
     memory: LoadState<MemoryPage>,
     onRetry: () -> Unit,
     onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> },
-    saveMessage: String? = null
+    saveMessage: String? = null,
+    onImportMemories: (String) -> Unit = {},
+    importMessage: String? = null,
+    policiesView: LoadState<MemoryPolicies> = LoadState.Idle,
+    onLoadPolicies: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var kindFilter by remember { mutableStateOf<String?>(null) }
@@ -413,6 +418,30 @@ internal fun MemoryRouteView(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        SectionCard("记忆导入 / 策略") {
+            var importText by remember { mutableStateOf("") }
+            androidx.compose.material3.OutlinedTextField(
+                value = importText,
+                onValueChange = { importText = it },
+                label = { Text("每行一条记忆内容") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row {
+                TextButton(onClick = { onImportMemories(importText); importText = "" }) { Text("导入") }
+                TextButton(onClick = onLoadPolicies) { Text("刷新策略") }
+            }
+            importMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            when (val pv = policiesView) {
+                LoadState.Idle -> Text("策略未加载", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LoadState.Loading -> Text("策略加载中…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is LoadState.Failed -> Text("策略不可用：" + pv.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                is LoadState.Ready -> {
+                    if (pv.value.policies.isEmpty()) Text("暂无策略", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else pv.value.policies.forEach { p -> Text("· " + p.key + " = " + (p.value ?: "—"), style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+        }
+
         SectionCard("记忆（全局只读投影）") {
             when (memory) {
                 LoadState.Idle, LoadState.Loading -> Text(

@@ -212,6 +212,8 @@ fun HomeScreen(
     onRefreshLibrary: () -> Unit = {},
     onChooseParkRoot: (ParkRootChoice) -> Unit = {},
     onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> },
+    onImportMemories: (String) -> Unit = {},
+    onLoadMemoryPolicies: () -> Unit = {},
     notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
     notifSaveMessage: String? = null,
     onLoadNotifSettings: () -> Unit = {},
@@ -385,7 +387,9 @@ fun HomeScreen(
                 onLoadFileContent = onLoadFileContent,
                 onRefreshLibrary = onRefreshLibrary,
                 onChooseParkRoot = onChooseParkRoot,
-                onUpdateMemory = onUpdateMemory
+                onUpdateMemory = onUpdateMemory,
+                onImportMemories = onImportMemories,
+                onLoadMemoryPolicies = onLoadMemoryPolicies
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -473,6 +477,8 @@ private fun ConnectedContent(
     onRefreshLibrary: () -> Unit,
     onChooseParkRoot: (ParkRootChoice) -> Unit,
     onUpdateMemory: (MemoryItem, String) -> Unit,
+    onImportMemories: (String) -> Unit,
+    onLoadMemoryPolicies: () -> Unit,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -844,7 +850,9 @@ private fun ExtensionRouteView(
     onPetNameChange: (String) -> Unit,
     onPetSkinChange: (String) -> Unit,
     onRefreshMemory: () -> Unit,
-    onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> }
+    onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> },
+    onImportMemories: (String) -> Unit = {},
+    onLoadMemoryPolicies: () -> Unit = {}
 ) {
     when (val resolution = registry.resolve(route, capabilityStatusMap(connection))) {
         is RouteResolution.Extension -> when (resolution.module.id) {
@@ -862,7 +870,11 @@ private fun ExtensionRouteView(
                 memory = state.memory,
                 onRetry = onRefreshMemory,
                 onUpdateMemory = onUpdateMemory,
-                saveMessage = state.memorySaveMessage
+                saveMessage = state.memorySaveMessage,
+                onImportMemories = onImportMemories,
+                importMessage = state.memoryImportMessage,
+                policiesView = state.memoryPoliciesView,
+                onLoadPolicies = onLoadMemoryPolicies
             )
 
             else -> Column(
