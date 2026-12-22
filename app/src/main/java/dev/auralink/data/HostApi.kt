@@ -159,6 +159,14 @@ data class ApprovalPage(
     val availability: Availability
 )
 
+// ---------- v1.2 记忆写入（PUT /memories/{id}） ----------
+
+data class MemoryWriteResult(
+    val id: String,
+    val version: Int? = null,
+    val updatedAt: String? = null
+)
+
 // ---------- v0.11 记忆 / 人格 / 情绪只读投影 ----------
 
 data class MemoryItem(
@@ -167,7 +175,9 @@ data class MemoryItem(
     val text: String,
     val at: String?,
     val tags: List<String>,
-    val scope: String?
+    val scope: String?,
+    /** v1.2 写路径乐观锁版本；宿主未给则 null（编辑时不伪造）。 */
+    val version: Int? = null
 )
 
 data class MemoryPage(
@@ -563,6 +573,16 @@ class HostApi(
         }
 
     /** 记忆只读投影（能力 memory 非 ready 时调用方不应发请求）。 */
+    /** v1.2 记忆编辑（写；Idempotency-Key + expectedVersion；能力 memory-write）。 */
+    fun updateMemory(id: String, content: String, expectedVersion: Int, idempotencyKey: String): ApiResult<MemoryWriteResult> {
+        val body = JSONObject().put("content", content).put("expectedVersion", expectedVersion)
+        return put(
+            url = "$baseUrl$ADAPTER_PREFIX/memories/" + encodePathSegment(id),
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseMemoryWriteResult(data) }
+    }
+
     fun fetchMemory(): ApiResult<MemoryPage> =
         get("$baseUrl$ADAPTER_PREFIX/memory") { data, availability ->
             parseMemory(data, availability)
@@ -1228,6 +1248,12 @@ internal fun parseApprovals(data: JSONObject, availability: Availability): Appro
     return ApprovalPage(items = items, availability = availability)
 }
 
+internal fun parseMemoryWriteResult(data: JSONObject): MemoryWriteResult = MemoryWriteResult(
+    id = data.optString("id", ""),
+    version = if (data.has("version") && !data.isNull("version")) data.optInt("version") else null,
+    updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
+)
+
 internal fun parseMemory(data: JSONObject, availability: Availability): MemoryPage {
     val summary = data.optString("summary", "")
     val itemsJson = data.optJSONArray("items")
@@ -1240,7 +1266,8 @@ internal fun parseMemory(data: JSONObject, availability: Availability): MemoryPa
             text = text,
             at = obj.optString("at", "").takeIf { it.isNotBlank() },
             tags = obj.optJSONArray("tags").stringList().filter { it.isNotBlank() },
-            scope = obj.optString("scope", "").takeIf { it.isNotBlank() }
+            scope = obj.optString("scope", "").takeIf { it.isNotBlank() },
+            version = if (obj.has("version") && !obj.isNull("version")) obj.optInt("version") else null
         )
     }
     return MemoryPage(summary = summary, items = items, availability = availability)

@@ -157,6 +157,7 @@ data class UiState(
     val events: EventFeed = EventFeed(),
     /** v0.11 记忆 / 人格 / 情绪只读投影；只来自宿主，不在 App 侧推算。 */
     val memory: LoadState<MemoryPage> = LoadState.Idle,
+    val memorySaveMessage: String? = null,
     val persona: LoadState<Persona> = LoadState.Idle,
     val emotion: LoadState<Emotion> = LoadState.Idle,
     /** v0.11.2 模型与用量只读投影。 */
@@ -1544,6 +1545,28 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             when (result) {
                 is ApiResult.Success -> _state.update { it.copy(memory = LoadState.Ready(result.value)) }
                 is ApiResult.Failure -> _state.update { it.copy(memory = LoadState.Failed(result.displayMessage())) }
+            }
+        }
+    }
+
+    /** v1.2 记忆编辑（写）：幂等键 + expectedVersion；成功回执写 memorySaveMessage 并重读。 */
+    fun updateMemory(id: String, content: String, expectedVersion: Int) {
+        val text = content.trim()
+        if (text.isEmpty()) { _state.update { it.copy(memorySaveMessage = "内容不能为空") }; return }
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "memory-write", "记忆写入")
+        if (gate != null) { _state.update { it.copy(memorySaveMessage = gate) }; return }
+        val key = newIdempotencyKey("memory")
+        _state.update { it.copy(memorySaveMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).updateMemory(id, text, expectedVersion, key) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> {
+                    _state.update { it.copy(memorySaveMessage = "已保存（v" + (result.value.version?.toString() ?: "?") + "）") }
+                    loadMemory()
+                }
+                is ApiResult.Failure -> _state.update { it.copy(memorySaveMessage = result.displayMessage()) }
             }
         }
     }

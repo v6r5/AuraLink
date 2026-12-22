@@ -39,6 +39,8 @@ const DISPATCH_FIELDS = new Set(['goal', 'cwd', 'agentPreset', 'title']);
 const MODEL_SELECTION_FIELDS = new Set(['scope', 'modelId', 'reasoningLevel', 'expectedVersion']);
 /** v1.2 通知设置 PUT 受字段白名单（契约 body{categories,dnd,sound,vibration,lockscreen,expectedVersion}）。 */
 const NOTIFICATION_SETTINGS_FIELDS = new Set(['categories', 'dnd', 'sound', 'vibration', 'lockscreen', 'expectedVersion']);
+/** v1.2 记忆写 PUT 受字段白名单。 */
+const MEMORY_PUT_FIELDS = new Set(['content', 'type', 'tags', 'expectedVersion']);
 const TASK_ACTION_FIELDS = new Set(['action', 'expectedVersion']);
 const TASK_ACTIONS = new Set(['pause', 'resume', 'stop']);
 const TASK_MESSAGE_FIELDS = new Set(['text', 'mode']);
@@ -228,6 +230,11 @@ export function createAdapterHandler(options = {}) {
     // v0.27：资料库只读（契约已有 /library/items，直接连线）
     const libraryProvider = pickReadonlyProvider(services.libraryProvider);
     // v1.2 通知设置：GET 读 / PUT 写（需 get + put）
+    // v1.2 记忆写入（PUT /memories/{id}）
+    const memoryWriteProvider =
+        services.memoryWriteProvider && typeof services.memoryWriteProvider.put === 'function'
+            ? services.memoryWriteProvider
+            : null;
     const notificationSettingsProvider =
         services.notificationSettingsProvider &&
         typeof services.notificationSettingsProvider.get === 'function' &&
@@ -300,6 +307,12 @@ export function createAdapterHandler(options = {}) {
         } else {
             unavailableReasons.set(key, 'NO_PROVIDER');
         }
+    }
+    if (memoryWriteProvider) {
+        supported.add('memory-write');
+        writable.add('memory-write');
+    } else {
+        unavailableReasons.set('memory-write', 'NO_PROVIDER');
     }
     if (notificationSettingsProvider) {
         supported.add('notification-settings');
@@ -2181,6 +2194,69 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, payload);
     };
 
+    /**
+     * v1.2 记忆写入：PUT /memories/{id}（需 Idempotency-Key + expectedVersion）。
+     * 软删/合并/导入不在此端点；provider 返回 {code} 按契约映射。
+     */
+    const normalizeMemoryWrite = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const out = {};
+        const id = nonEmptyString(raw.id);
+        if (id !== undefined) out.id = id;
+        if (Number.isInteger(raw.version)) out.version = raw.version;
+        const updatedAt = nonEmptyString(raw.updatedAt);
+        if (updatedAt !== undefined) out.updatedAt = updatedAt;
+        return Object.keys(out).length > 0 ? out : null;
+    };
+
+    const handleMemoryPut = async (req, res, scope, memoryId) => {
+        if (rejectScope(res, scope)) return;
+        if (!memoryWriteProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有记忆写入提供方', { reason: 'NO_PROVIDER' });
+        }
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (error) { return sendError(res, 400, 'VALIDATION_FAILED', error.message, { reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY' }); }
+        const unknown = Object.keys(body).find((field) => !MEMORY_PUT_FIELDS.has(field));
+        if (unknown) return sendError(res, 400, 'UNSUPPORTED_FIELD', `宿主未受理字段：${unknown}`, { field: unknown });
+        const content = typeof body.content === 'string' ? body.content.trim() : '';
+        if (!content) return sendError(res, 400, 'VALIDATION_FAILED', 'content 必填', { reason: 'INVALID_BODY' });
+        if (!Number.isInteger(body.expectedVersion)) {
+            return sendError(res, 400, 'VALIDATION_FAILED', '缺少 expectedVersion', { reason: 'EXPECTED_VERSION_REQUIRED' });
+        }
+        const fingerprint = fingerprintOf({
+            endpoint: 'PUT /memories/{id}',
+            memoryId,
+            content,
+            type: body.type ?? null,
+            tags: body.tags ?? null,
+            expectedVersion: body.expectedVersion
+        });
+        if (replay(res, key, fingerprint)) return;
+        let saved;
+        try {
+            saved = await memoryWriteProvider.put({
+                id: memoryId,
+                content,
+                type: typeof body.type === 'string' ? body.type : undefined,
+                tags: Array.isArray(body.tags) ? body.tags : undefined,
+                expectedVersion: body.expectedVersion
+            });
+        } catch (error) {
+            const code = error && error.code;
+            if (code === 'VERSION_CONFLICT') return sendError(res, 409, 'CONFLICT', '记忆版本冲突', { reason: code });
+            if (code === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '记忆不存在');
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '记忆写入提供方失败', { reason: code || 'UPSTREAM_ERROR' });
+        }
+        const normalized = normalizeMemoryWrite(saved);
+        if (!normalized) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '记忆写入提供方返回的数据不合法');
+        const payload = envelope(normalized, availability('ready', [], 'memoryWriteProvider'));
+        remember(key, fingerprint, 200, payload);
+        return send(res, 200, payload);
+    };
+
     return async function adapterHandler(req, res) {
         const rawTrace = req.headers['x-trace-id'];
         const traceId =
@@ -2340,6 +2416,14 @@ export function createAdapterHandler(options = {}) {
                     return sendError(res, 400, 'VALIDATION_FAILED', 'approvalId 编码非法');
                 }
                 return handleApprovalDecision(req, res, scope, approvalId);
+            }
+
+            // 4b-mem) 记忆写入（v1.2）：PUT /memories/{id}
+            if (method === 'PUT' && /^\/memories\/[^/]+$/.test(path)) {
+                let mid;
+                try { mid = decodeURIComponent(path.slice('/memories/'.length)); }
+                catch { return sendError(res, 400, 'VALIDATION_FAILED', '记忆 id 编码非法'); }
+                return handleMemoryPut(req, res, scope, mid);
             }
 
             // 4b-ns) 通知设置（v1.2）：GET 读 / PUT 写
