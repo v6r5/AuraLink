@@ -38,6 +38,8 @@ data class HostMeta(
     val contractMajor: Int,
     val contractMinor: Int,
     val capabilities: List<Capability>,
+    /** v0.13 宿主声明允许的文件根（无则空；App 据此列文件，不伪造）。 */
+    val filesRoots: List<String> = emptyList(),
     val availability: Availability
 )
 
@@ -738,6 +740,7 @@ internal fun parseMeta(data: JSONObject, availability: Availability): HostMeta {
         contractMajor = contract?.optInt("major", -1) ?: -1,
         contractMinor = contract?.optInt("minor", -1) ?: -1,
         capabilities = capabilities,
+        filesRoots = data.optJSONObject("files")?.optJSONArray("roots").stringList() ?: emptyList(),
         availability = availability
     )
 }

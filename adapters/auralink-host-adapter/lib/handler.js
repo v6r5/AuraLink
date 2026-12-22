@@ -211,6 +211,13 @@ export function createAdapterHandler(options = {}) {
     const maintenanceProvider = pickReadonlyProvider(services.maintenanceProvider);
     // v0.15：对话只读（适配层先行，待契约 v1.1 收编）
     const chatsProvider = pickReadonlyProvider(services.chatsProvider);
+    // v0.13 files：宿主声明允许根（供 App 知道可列哪些根；无则空数组，不伪造）
+    const filesProvider = services.filesProvider && typeof services.filesProvider.list === 'function'
+        ? services.filesProvider
+        : null;
+    const filesRoots = (filesProvider && typeof filesProvider.roots === 'function' && Array.isArray(filesProvider.roots()))
+        ? filesProvider.roots()
+        : (Array.isArray(options.filesRoots) ? options.filesRoots : []);
     const modelSelectionProvider =
         services.modelSelectionProvider &&
         typeof services.modelSelectionProvider.get === 'function' &&
@@ -1531,7 +1538,8 @@ export function createAdapterHandler(options = {}) {
                             dshVersion,
                             adapterVersion,
                             contract: { major: Number(CONTRACT_MAJOR), minor: Number(SCHEMA_VERSION.split('.')[1]) },
-                            capabilities: capabilityTable(checkedAt, supported, writable, unavailableReasons)
+                            capabilities: capabilityTable(checkedAt, supported, writable, unavailableReasons),
+                            files: { roots: filesRoots }
                         },
                         {
                             status: 'ready',
