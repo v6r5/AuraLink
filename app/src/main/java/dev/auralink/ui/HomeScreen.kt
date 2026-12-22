@@ -39,6 +39,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -81,6 +82,8 @@ import dev.auralink.data.FeatureItem
 import dev.auralink.data.FileListPage
 import dev.auralink.data.FileContent
 import dev.auralink.data.LibraryItem
+import dev.auralink.data.NotificationSettings
+import dev.auralink.data.DndWindow
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -202,7 +205,11 @@ fun HomeScreen(
     onToggleFeature: (String, Boolean) -> Unit = { _, _ -> },
     onLoadFiles: (String, String) -> Unit = { _, _ -> },
     onLoadFileContent: (String, String) -> Unit = { _, _ -> },
-    onRefreshLibrary: () -> Unit = {}
+    onRefreshLibrary: () -> Unit = {},
+    notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
+    notifSaveMessage: String? = null,
+    onLoadNotifSettings: () -> Unit = {},
+    onSaveNotifSettings: (NotificationSettings) -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -362,6 +369,10 @@ fun HomeScreen(
                 onRefreshPlugins = onRefreshPlugins,
                 onRefreshBackups = onRefreshBackups,
                 onRefreshSecurity = onRefreshSecurity,
+                notifSettingsView = state.notifSettingsView,
+                notifSaveMessage = state.notifSaveMessage,
+                onLoadNotifSettings = onLoadNotifSettings,
+                onSaveNotifSettings = onSaveNotifSettings,
                 onSetFeaturePreset = onSetFeaturePreset,
                 onToggleFeature = onToggleFeature,
                 onLoadFiles = onLoadFiles,
@@ -451,7 +462,11 @@ private fun ConnectedContent(
     onToggleFeature: (String, Boolean) -> Unit,
     onLoadFiles: (String, String) -> Unit,
     onLoadFileContent: (String, String) -> Unit,
-    onRefreshLibrary: () -> Unit
+    onRefreshLibrary: () -> Unit,
+    notifSettingsView: LoadState<NotificationSettings>,
+    notifSaveMessage: String?,
+    onLoadNotifSettings: () -> Unit,
+    onSaveNotifSettings: (NotificationSettings) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -603,6 +618,10 @@ private fun ConnectedContent(
                     onRefreshBackups = onRefreshBackups,
                     securityView = state.securityView,
                     onRefreshSecurity = onRefreshSecurity,
+                    notifSettingsView = state.notifSettingsView,
+                    notifSaveMessage = state.notifSaveMessage,
+                    onLoadNotifSettings = onLoadNotifSettings,
+                    onSaveNotifSettings = onSaveNotifSettings,
                     featurePreset = state.featurePreset,
                     featureCustom = state.featureCustom,
                     onSetFeaturePreset = onSetFeaturePreset,
@@ -1720,6 +1739,10 @@ private fun MineTab(
     onLoadFileContent: (String, String) -> Unit,
     libraryView: LoadState<List<LibraryItem>>,
     onRefreshLibrary: () -> Unit,
+    notifSettingsView: LoadState<NotificationSettings>,
+    notifSaveMessage: String?,
+    onLoadNotifSettings: () -> Unit,
+    onSaveNotifSettings: (NotificationSettings) -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     diagnosticsExportMessage: String?,
@@ -1957,6 +1980,53 @@ private fun MineTab(
                         }
                     }
                 )
+            }
+        }
+
+        SectionCard("通知设置") {
+            when (val v = notifSettingsView) {
+                LoadState.Idle, LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is LoadState.Failed -> {
+                    Text(v.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = onLoadNotifSettings) { Text("重试") }
+                }
+                is LoadState.Ready -> {
+                    val draft = remember(v.value) { mutableStateOf(v.value) }
+                    val s = draft.value
+                    s.categories.forEachIndexed { index, category ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(category.label ?: category.key, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Switch(checked = category.enabled, onCheckedChange = { on ->
+                                val next = s.categories.toMutableList()
+                                next[index] = category.copy(enabled = on)
+                                draft.value = s.copy(categories = next)
+                            })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("免打扰", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = s.dnd?.enabled == true, onCheckedChange = { on ->
+                            draft.value = s.copy(dnd = (s.dnd ?: DndWindow(enabled = on)).copy(enabled = on))
+                        })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("声音", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = s.sound == true, onCheckedChange = { on -> draft.value = s.copy(sound = on) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("振动", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = s.vibration == true, onCheckedChange = { on -> draft.value = s.copy(vibration = on) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("锁屏显示", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = s.lockscreen == true, onCheckedChange = { on -> draft.value = s.copy(lockscreen = on) })
+                    }
+                    Row {
+                        TextButton(onClick = { onSaveNotifSettings(draft.value) }) { Text("保存") }
+                        TextButton(onClick = onLoadNotifSettings) { Text("重新加载") }
+                    }
+                    notifSaveMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
             }
         }
 

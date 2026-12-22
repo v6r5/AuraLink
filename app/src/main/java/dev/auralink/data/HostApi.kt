@@ -332,6 +332,29 @@ data class LibraryItem(
     val size: Long? = null
 )
 
+// ---------- v1.2 通知设置（GET/PUT；契约 v1.2） ----------
+
+data class NotificationCategory(
+    val key: String,
+    val enabled: Boolean,
+    val label: String? = null
+)
+
+data class DndWindow(
+    val enabled: Boolean,
+    val startMinute: Int? = null,
+    val endMinute: Int? = null
+)
+
+data class NotificationSettings(
+    val categories: List<NotificationCategory>,
+    val dnd: DndWindow? = null,
+    val sound: Boolean? = null,
+    val vibration: Boolean? = null,
+    val lockscreen: Boolean? = null,
+    val version: Int? = null
+)
+
 // ---------- v0.22 安全只读（adapter-first） ----------
 
 data class SecurityItem(
@@ -611,6 +634,37 @@ class HostApi(
     fun fetchNotifications(): ApiResult<List<NotificationItem>> =
         get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
 
+    /** v1.2 通知设置读（能力 notification-settings）。 */
+    fun fetchNotificationSettings(): ApiResult<NotificationSettings> =
+        get("$baseUrl$ADAPTER_PREFIX/notification-settings") { data, _ -> parseNotificationSettings(data) }
+
+    /** v1.2 通知设置写（能力 notification-settings；Idempotency-Key + expectedVersion）。 */
+    fun saveNotificationSettings(settings: NotificationSettings, expectedVersion: Int, idempotencyKey: String): ApiResult<NotificationSettings> {
+        val body = JSONObject()
+        body.put("categories", JSONArray().apply {
+            settings.categories.forEach { c ->
+                val one = JSONObject().put("key", c.key).put("enabled", c.enabled)
+                if (!c.label.isNullOrBlank()) one.put("label", c.label)
+                put(one)
+            }
+        })
+        settings.dnd?.let { d ->
+            val dj = JSONObject().put("enabled", d.enabled)
+            d.startMinute?.let { dj.put("startMinute", it) }
+            d.endMinute?.let { dj.put("endMinute", it) }
+            body.put("dnd", dj)
+        }
+        settings.sound?.let { body.put("sound", it) }
+        settings.vibration?.let { body.put("vibration", it) }
+        settings.lockscreen?.let { body.put("lockscreen", it) }
+        body.put("expectedVersion", expectedVersion)
+        return put(
+            url = "$baseUrl$ADAPTER_PREFIX/notification-settings",
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseNotificationSettings(data) }
+    }
+
     /** v0.27 资料库列表只读（能力 library；契约已有端点）。 */
     fun fetchLibraryItems(): ApiResult<List<LibraryItem>> =
         get("$baseUrl$ADAPTER_PREFIX/library/items") { data, _ -> parseLibraryItems(data) }
@@ -843,6 +897,30 @@ class HostApi(
                 .header("Idempotency-Key", idempotencyKey)
                 .header("X-Trace-Id", traceId)
                 .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        } catch (e: IllegalArgumentException) {
+            return ApiResult.Failure(null, "BAD_URL", "主机地址无效：${e.message}", false, null, traceId)
+        }
+        return execute(request, traceId, parseData)
+    }
+
+    /** v1.2 PUT 请求（写；带 Idempotency-Key）。 */
+    private fun <T> put(
+        url: String,
+        body: JSONObject,
+        idempotencyKey: String,
+        parseData: (JSONObject, Availability) -> T
+    ): ApiResult<T> {
+        val traceId = UUID.randomUUID().toString()
+        val request = try {
+            Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("X-Contract-Version", CONTRACT_VERSION)
+                .header("Accept", "application/json")
+                .header("Idempotency-Key", idempotencyKey)
+                .header("X-Trace-Id", traceId)
+                .put(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         } catch (e: IllegalArgumentException) {
             return ApiResult.Failure(null, "BAD_URL", "主机地址无效：${e.message}", false, null, traceId)
@@ -1492,6 +1570,34 @@ internal fun parseLibraryItems(data: JSONObject): List<LibraryItem> {
             size = if (obj.has("size") && !obj.isNull("size")) obj.optLong("size") else null
         )
     }
+}
+
+internal fun parseNotificationSettings(data: JSONObject): NotificationSettings {
+    val catsJson = data.optJSONArray("categories")
+    val categories = buildList {
+        if (catsJson != null) for (i in 0 until catsJson.length()) {
+            val o = catsJson.optJSONObject(i) ?: continue
+            val key = o.optString("key", "").ifBlank { o.optString("id", "") }
+            if (key.isBlank()) continue
+            add(NotificationCategory(key = key, enabled = o.optBoolean("enabled", false), label = o.optString("label", "").takeIf { it.isNotBlank() }))
+        }
+    }
+    val dndJson = data.optJSONObject("dnd")
+    val dnd = dndJson?.let {
+        DndWindow(
+            enabled = it.optBoolean("enabled", false),
+            startMinute = if (it.has("startMinute") && !it.isNull("startMinute")) it.optInt("startMinute") else null,
+            endMinute = if (it.has("endMinute") && !it.isNull("endMinute")) it.optInt("endMinute") else null
+        )
+    }
+    return NotificationSettings(
+        categories = categories,
+        dnd = dnd,
+        sound = if (data.has("sound") && !data.isNull("sound")) data.optBoolean("sound") else null,
+        vibration = if (data.has("vibration") && !data.isNull("vibration")) data.optBoolean("vibration") else null,
+        lockscreen = if (data.has("lockscreen") && !data.isNull("lockscreen")) data.optBoolean("lockscreen") else null,
+        version = if (data.has("version") && !data.isNull("version")) data.optInt("version") else null
+    )
 }
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {

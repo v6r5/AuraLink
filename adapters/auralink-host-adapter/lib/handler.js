@@ -37,6 +37,8 @@ const MAX_GOAL_CHARS = 2000;
 const DISPATCH_FIELDS = new Set(['goal', 'cwd', 'agentPreset', 'title']);
 /** v0.11.2 模型选择 PUT 的受字段白名单（契约 body{scope,modelId,reasoningLevel,expectedVersion}）。 */
 const MODEL_SELECTION_FIELDS = new Set(['scope', 'modelId', 'reasoningLevel', 'expectedVersion']);
+/** v1.2 通知设置 PUT 受字段白名单（契约 body{categories,dnd,sound,vibration,lockscreen,expectedVersion}）。 */
+const NOTIFICATION_SETTINGS_FIELDS = new Set(['categories', 'dnd', 'sound', 'vibration', 'lockscreen', 'expectedVersion']);
 const TASK_ACTION_FIELDS = new Set(['action', 'expectedVersion']);
 const TASK_ACTIONS = new Set(['pause', 'resume', 'stop']);
 const TASK_MESSAGE_FIELDS = new Set(['text', 'mode']);
@@ -225,6 +227,13 @@ export function createAdapterHandler(options = {}) {
     const securityProvider = pickReadonlyProvider(services.securityProvider);
     // v0.27：资料库只读（契约已有 /library/items，直接连线）
     const libraryProvider = pickReadonlyProvider(services.libraryProvider);
+    // v1.2 通知设置：GET 读 / PUT 写（需 get + put）
+    const notificationSettingsProvider =
+        services.notificationSettingsProvider &&
+        typeof services.notificationSettingsProvider.get === 'function' &&
+        typeof services.notificationSettingsProvider.put === 'function'
+            ? services.notificationSettingsProvider
+            : null;
     // v0.24：详情只读（项目 / 智能体）与知识库文档列表（适配层先行）
     const projectProvider = pickReadonlyProvider(services.projectProvider);
     const agentProvider = pickReadonlyProvider(services.agentProvider);
@@ -291,6 +300,12 @@ export function createAdapterHandler(options = {}) {
         } else {
             unavailableReasons.set(key, 'NO_PROVIDER');
         }
+    }
+    if (notificationSettingsProvider) {
+        supported.add('notification-settings');
+        writable.add('notification-settings');
+    } else {
+        unavailableReasons.set('notification-settings', 'NO_PROVIDER');
     }
     if (knowledgeProvider && typeof knowledgeProvider.listDocuments === 'function') {
         supported.add('documents');
@@ -2084,6 +2099,88 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, payload);
     };
 
+    /**
+     * v1.2 通知设置：GET 读 / PUT 写（需 Idempotency-Key + expectedVersion）。
+     * 分类开关/声音/振动/锁屏/免打扰由 provider 落库；provider 返回 {code} 按契约映射。
+     */
+    const normalizeNotificationSettings = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const out = {};
+        if (Array.isArray(raw.categories)) {
+            const cats = [];
+            for (const c of raw.categories) {
+                if (!isPlainObject(c)) continue;
+                const key = nonEmptyString(c.key) || nonEmptyString(c.id);
+                if (key === undefined) continue;
+                const one = { key: key, enabled: Boolean(c.enabled) };
+                const label = nonEmptyString(c.label);
+                if (label !== undefined) one.label = label;
+                cats.push(one);
+            }
+            out.categories = cats;
+        }
+        if (isPlainObject(raw.dnd)) {
+            const d = { enabled: Boolean(raw.dnd.enabled) };
+            if (Number.isInteger(raw.dnd.startMinute)) d.startMinute = raw.dnd.startMinute;
+            if (Number.isInteger(raw.dnd.endMinute)) d.endMinute = raw.dnd.endMinute;
+            out.dnd = d;
+        }
+        for (const f of ['sound', 'vibration', 'lockscreen']) {
+            if (typeof raw[f] === 'boolean') out[f] = raw[f];
+        }
+        if (Number.isInteger(raw.version)) out.version = raw.version;
+        return Object.keys(out).length > 0 ? out : null;
+    };
+
+    const handleNotificationSettings = async (req, res, scope) => {
+        if (rejectScope(res, scope)) return;
+        if (!notificationSettingsProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有通知设置提供方', { reason: 'NO_PROVIDER' });
+        }
+        const mapProviderError = (error) => {
+            const code = error && error.code;
+            if (code === 'VERSION_CONFLICT') return sendError(res, 409, 'CONFLICT', '通知设置版本冲突', { reason: code });
+            if (code === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '通知设置不存在');
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '通知设置提供方失败', { reason: code || 'UPSTREAM_ERROR' });
+        };
+        if (req.method === 'GET') {
+            let raw;
+            try { raw = await notificationSettingsProvider.get(); } catch (error) { return mapProviderError(error); }
+            const normalized = normalizeNotificationSettings(raw);
+            if (!normalized) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '通知设置提供方返回的数据不合法');
+            return send(res, 200, envelope(normalized, availability('ready', [], 'notificationSettingsProvider')));
+        }
+        // PUT
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (error) { return sendError(res, 400, 'VALIDATION_FAILED', error.message, { reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY' }); }
+        const unknown = Object.keys(body).find((field) => !NOTIFICATION_SETTINGS_FIELDS.has(field));
+        if (unknown) return sendError(res, 400, 'UNSUPPORTED_FIELD', `宿主未受理字段：${unknown}`, { field: unknown });
+        if (!Number.isInteger(body.expectedVersion)) {
+            return sendError(res, 400, 'VALIDATION_FAILED', '缺少 expectedVersion', { reason: 'EXPECTED_VERSION_REQUIRED' });
+        }
+        const fingerprint = fingerprintOf({ endpoint: 'PUT /notification-settings', body, expectedVersion: body.expectedVersion });
+        if (replay(res, key, fingerprint)) return;
+        let saved;
+        try {
+            saved = await notificationSettingsProvider.put({
+                categories: Array.isArray(body.categories) ? body.categories : undefined,
+                dnd: isPlainObject(body.dnd) ? body.dnd : undefined,
+                sound: typeof body.sound === 'boolean' ? body.sound : undefined,
+                vibration: typeof body.vibration === 'boolean' ? body.vibration : undefined,
+                lockscreen: typeof body.lockscreen === 'boolean' ? body.lockscreen : undefined,
+                expectedVersion: body.expectedVersion
+            });
+        } catch (error) { return mapProviderError(error); }
+        const normalized = normalizeNotificationSettings(saved);
+        if (!normalized) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '通知设置提供方返回的数据不合法');
+        const payload = envelope(normalized, availability('ready', [], 'notificationSettingsProvider'));
+        remember(key, fingerprint, 200, payload);
+        return send(res, 200, payload);
+    };
+
     return async function adapterHandler(req, res) {
         const rawTrace = req.headers['x-trace-id'];
         const traceId =
@@ -2243,6 +2340,11 @@ export function createAdapterHandler(options = {}) {
                     return sendError(res, 400, 'VALIDATION_FAILED', 'approvalId 编码非法');
                 }
                 return handleApprovalDecision(req, res, scope, approvalId);
+            }
+
+            // 4b-ns) 通知设置（v1.2）：GET 读 / PUT 写
+            if (path === '/notification-settings' && (method === 'GET' || method === 'PUT')) {
+                return handleNotificationSettings(req, res, scope);
             }
 
             // 4b-pre) 模型选择（v0.11.2）：GET 读 / PUT 写

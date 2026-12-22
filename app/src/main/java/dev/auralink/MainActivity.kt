@@ -155,7 +155,9 @@ class MainActivity : ComponentActivity() {
                             onToggleFeature = viewModel::toggleFeature,
                             onLoadFiles = viewModel::loadFiles,
                             onLoadFileContent = viewModel::loadFileContent,
-                            onRefreshLibrary = viewModel::loadLibrary
+                            onRefreshLibrary = viewModel::loadLibrary,
+                            onLoadNotifSettings = viewModel::loadNotificationSettings,
+                            onSaveNotifSettings = viewModel::saveNotificationSettings
                             )
                         }
                     }

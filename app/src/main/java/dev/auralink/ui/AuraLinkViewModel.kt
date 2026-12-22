@@ -49,6 +49,7 @@ import dev.auralink.data.PluginInfo
 import dev.auralink.data.BackupInfo
 import dev.auralink.data.SecurityItem
 import dev.auralink.data.LibraryItem
+import dev.auralink.data.NotificationSettings
 import dev.auralink.data.FeaturePreset
 import dev.auralink.data.FeatureCatalog
 import dev.auralink.data.FeedbackDetail
@@ -199,6 +200,9 @@ data class UiState(
     val securityView: LoadState<List<SecurityItem>> = LoadState.Idle,
     /** v0.27 资料库只读投影。 */
     val libraryView: LoadState<List<LibraryItem>> = LoadState.Idle,
+    /** v1.2 通知设置（GET/PUT）。 */
+    val notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
+    val notifSaveMessage: String? = null,
     /** v0.25 文件浏览只读投影：目录列表 + 文件内容（adapter-first）。 */
     val filesView: LoadState<FileListPage> = LoadState.Idle,
     val fileContent: LoadState<FileContent?> = LoadState.Idle,
@@ -338,6 +342,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var backupsJob: Job? = null
     private var securityJob: Job? = null
     private var libraryJob: Job? = null
+    private var notifSettingsJob: Job? = null
     private var filesJob: Job? = null
     private var fileContentJob: Job? = null
     private var parkJob: Job? = null
@@ -1902,6 +1907,40 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v1.2 通知设置读：能力未就绪即显示原因，不发请求。 */
+    fun loadNotificationSettings() {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "notification-settings", "通知设置")
+        if (gate != null) { _state.update { it.copy(notifSettingsView = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(notifSettingsView = LoadState.Loading) }
+        notifSettingsJob?.cancel()
+        notifSettingsJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchNotificationSettings() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(notifSettingsView = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
+    /** v1.2 通知设置写：幂等键 + expectedVersion；成功回填宿主返回值。 */
+    fun saveNotificationSettings(settings: NotificationSettings) {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "notification-settings", "通知设置")
+        if (gate != null) { _state.update { it.copy(notifSaveMessage = gate) }; return }
+        val expected = settings.version ?: 0
+        val key = newIdempotencyKey("notif")
+        _state.update { it.copy(notifSaveMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).saveNotificationSettings(settings, expected, key) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                when (result) {
+                    is ApiResult.Success -> it.copy(notifSettingsView = LoadState.Ready(result.value), notifSaveMessage = "已保存")
+                    is ApiResult.Failure -> it.copy(notifSaveMessage = result.displayMessage())
+                }
+            }
+        }
+    }
+
     /** v0.22 安全总览只读：能力未就绪即显示原因，不发请求。 */
     fun loadSecurity() {
         val connection = (_state.value.connection as? Connection.Connected) ?: return
@@ -2276,6 +2315,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.backupsView is LoadState.Idle) loadBackups()
                 if (snapshot.securityView is LoadState.Idle) loadSecurity()
                 if (snapshot.libraryView is LoadState.Idle) loadLibrary()
+                if (snapshot.notifSettingsView is LoadState.Idle) loadNotificationSettings()
             }
         }
     }
