@@ -37,6 +37,7 @@ import dev.auralink.data.MaintenanceInfo
 import dev.auralink.data.ThemeMode
 import dev.auralink.data.ChatInfo
 import dev.auralink.data.FeedbackTicket
+import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.ProviderInfo
 import dev.auralink.data.UsageInfo
 import dev.auralink.data.Persona
@@ -161,6 +162,12 @@ data class UiState(
     /** v0.17 FB-002 新建反馈：提交状态与回执/错误文案。 */
     val feedbackSubmitBusy: Boolean = false,
     val feedbackMessage: String? = null,
+    /** v0.17 FB-003 反馈详情四态投影（Ready.value 可为 null 表示无详情）。 */
+    val feedbackDetail: LoadState<FeedbackDetail?> = LoadState.Idle,
+    /** v0.17 FB-007 附件上传回执/错误。 */
+    val feedbackAttachMessage: String? = null,
+    /** v0.17 诊断包导出回执/错误。 */
+    val diagnosticsExportMessage: String? = null,
     /** v0.11.3 外部应用入口：状态只来自真实探测。 */
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
@@ -1697,6 +1704,87 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                     feedbackView = when (result) {
                         is ApiResult.Success -> LoadState.Ready(result.value)
                         is ApiResult.Failure -> LoadState.Failed(result.displayMessage())
+                    }
+                )
+            }
+        }
+    }
+
+    /** v0.17 FB-003 反馈详情：能力未就绪即显示原因，不发请求；成功写四态投影。 */
+    fun loadFeedbackDetail(id: String) {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "feedback", "反馈")
+        if (gate != null) {
+            _state.update { it.copy(feedbackDetail = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(feedbackDetail = LoadState.Loading) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchFeedbackDetail(id)
+            }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                it.copy(
+                    feedbackDetail = when (result) {
+                        is ApiResult.Success -> LoadState.Ready(result.value)
+                        is ApiResult.Failure -> LoadState.Failed(result.displayMessage())
+                    }
+                )
+            }
+        }
+    }
+
+    /** v0.17 FB-007 附件上传（写；VM 内生成幂等键，回执/错误写 feedbackAttachMessage）。 */
+    fun uploadAttachment(ticketId: String, fileName: String, size: Long, sha256: String) {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "feedback", "反馈")
+        if (gate != null) {
+            _state.update { it.copy(feedbackAttachMessage = gate) }
+            return
+        }
+        val key = newIdempotencyKey("attach")
+        _state.update { it.copy(feedbackAttachMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken)
+                    .uploadFeedbackAttachment(ticketId, fileName, size, sha256, key)
+            }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                it.copy(
+                    feedbackAttachMessage = when (result) {
+                        is ApiResult.Success -> "已上传：" + result.value.attachmentId
+                        is ApiResult.Failure -> result.displayMessage()
+                    }
+                )
+            }
+        }
+    }
+
+    /** v0.17 诊断包导出（写；VM 内生成幂等键，回执/错误写 diagnosticsExportMessage）。 */
+    fun exportDiagnostics(scope: String) {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "feedback", "反馈")
+        if (gate != null) {
+            _state.update { it.copy(diagnosticsExportMessage = gate) }
+            return
+        }
+        val key = newIdempotencyKey("diag")
+        _state.update { it.copy(diagnosticsExportMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).exportDiagnostics(scope, key)
+            }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                it.copy(
+                    diagnosticsExportMessage = when (result) {
+                        is ApiResult.Success -> "已导出：" + result.value.exportId
+                        is ApiResult.Failure -> result.displayMessage()
                     }
                 )
             }
