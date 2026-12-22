@@ -58,6 +58,8 @@ import dev.auralink.data.HostLines
 import dev.auralink.data.HostProfile
 import dev.auralink.data.ParkApps
 import dev.auralink.data.ParkState
+import dev.auralink.data.AgentInfo
+import dev.auralink.data.ProjectInfo
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.Capability
@@ -154,7 +156,9 @@ fun HomeScreen(
     onParkInstall: () -> Unit = {},
     onParkOpen: () -> Unit = {},
     onParkUninstall: () -> Unit = {},
-    onParkRefresh: () -> Unit = {}
+    onParkRefresh: () -> Unit = {},
+    onRefreshAgents: () -> Unit = {},
+    onRefreshProjects: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -294,7 +298,9 @@ fun HomeScreen(
                 onParkInstall = onParkInstall,
                 onParkOpen = onParkOpen,
                 onParkUninstall = onParkUninstall,
-                onParkRefresh = onParkRefresh
+                onParkRefresh = onParkRefresh,
+                onRefreshAgents = onRefreshAgents,
+                onRefreshProjects = onRefreshProjects
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -355,7 +361,9 @@ private fun ConnectedContent(
     onParkInstall: () -> Unit,
     onParkOpen: () -> Unit,
     onParkUninstall: () -> Unit,
-    onParkRefresh: () -> Unit
+    onParkRefresh: () -> Unit,
+    onRefreshAgents: () -> Unit,
+    onRefreshProjects: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -471,6 +479,10 @@ private fun ConnectedContent(
                     onParkOpen = onParkOpen,
                     onParkUninstall = onParkUninstall,
                     onParkRefresh = onParkRefresh,
+                    agentsView = state.agentsView,
+                    projectsView = state.projectsView,
+                    onRefreshAgents = onRefreshAgents,
+                    onRefreshProjects = onRefreshProjects,
                     frontMode = state.frontMode,
                     outboxPending = state.outboxPending,
                     onFlushOutbox = onFlushOutbox,
@@ -1499,6 +1511,10 @@ private fun MineTab(
     onParkOpen: () -> Unit,
     onParkUninstall: () -> Unit,
     onParkRefresh: () -> Unit,
+    agentsView: LoadState<List<AgentInfo>>,
+    projectsView: LoadState<List<ProjectInfo>>,
+    onRefreshAgents: () -> Unit,
+    onRefreshProjects: () -> Unit,
     frontMode: FrontMode,
     outboxPending: Int,
     onFlushOutbox: () -> Unit,
@@ -1603,6 +1619,16 @@ private fun MineTab(
                 onUninstall = onParkUninstall,
                 onRefresh = onParkRefresh
             )
+        }
+
+        SectionCard("智能体 / 项目（只读）") {
+            ReadOnlyRows("智能体", agentsView, onRefreshAgents) { agent ->
+                (agent.name ?: agent.id) + (agent.status?.let { " · $it" } ?: "")
+            }
+            Spacer(Modifier.height(10.dp))
+            ReadOnlyRows("项目", projectsView, onRefreshProjects) { project ->
+                (project.name ?: project.id) + (project.status?.let { " · $it" } ?: "")
+            }
         }
 
         SectionCard("模型与用量") {
@@ -2413,3 +2439,30 @@ internal fun ParkInline(
         ) { Text(if (hasManifest) "安装" else "未配置清单") }
     }
 }
+
+/** v0.13 只读列表投影卡片：四态（懒加载/加载中/失败可重试/空）。 */
+@Composable
+private fun <T> ReadOnlyRows(
+    title: String,
+    view: LoadState<List<T>>,
+    onRetry: () -> Unit,
+    label: (T) -> String
+) {
+    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    when (view) {
+        LoadState.Idle -> Text("进入「我的」后加载", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        is LoadState.Failed -> {
+            Text(view.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = onRetry) { Text("重试") }
+        }
+        is LoadState.Ready -> {
+            if (view.value.isEmpty()) {
+                Text("无数据", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                view.value.forEach { Text("· " + label(it), style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }
+}
+

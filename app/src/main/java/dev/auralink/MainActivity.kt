@@ -117,7 +117,9 @@ class MainActivity : ComponentActivity() {
                             onParkInstall = viewModel::installPark,
                             onParkOpen = viewModel::openPark,
                             onParkUninstall = viewModel::uninstallPark,
-                            onParkRefresh = viewModel::refreshParkState
+                            onParkRefresh = viewModel::refreshParkState,
+                            onRefreshAgents = viewModel::loadAgents,
+                            onRefreshProjects = viewModel::loadProjects
                             )
                         }
                     }

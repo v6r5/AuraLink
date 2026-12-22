@@ -31,6 +31,8 @@ import dev.auralink.data.InboxPage
 import dev.auralink.data.Emotion
 import dev.auralink.data.MemoryPage
 import dev.auralink.data.ModelInfo
+import dev.auralink.data.AgentInfo
+import dev.auralink.data.ProjectInfo
 import dev.auralink.data.ProviderInfo
 import dev.auralink.data.UsageInfo
 import dev.auralink.data.Persona
@@ -139,6 +141,9 @@ data class UiState(
     val emotion: LoadState<Emotion> = LoadState.Idle,
     /** v0.11.2 模型与用量只读投影。 */
     val modelsView: LoadState<ModelsOverview> = LoadState.Idle,
+    /** v0.13 智能体 / 项目只读投影。 */
+    val agentsView: LoadState<List<AgentInfo>> = LoadState.Idle,
+    val projectsView: LoadState<List<ProjectInfo>> = LoadState.Idle,
     /** v0.11.3 外部应用入口：状态只来自真实探测。 */
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
@@ -253,6 +258,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var personaJob: Job? = null
     private var emotionJob: Job? = null
     private var modelsJob: Job? = null
+    private var agentsJob: Job? = null
+    private var projectsJob: Job? = null
     private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
@@ -1540,6 +1547,56 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.13 智能体只读投影：能力未就绪即显示原因，不发请求。 */
+    fun loadAgents() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "agents", "智能体")
+        if (gate != null) {
+            _state.update { it.copy(agentsView = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(agentsView = LoadState.Loading) }
+        agentsJob?.cancel()
+        agentsJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchAgents() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                it.copy(
+                    agentsView = when (result) {
+                        is ApiResult.Success -> LoadState.Ready(result.value)
+                        is ApiResult.Failure -> LoadState.Failed(result.displayMessage())
+                    }
+                )
+            }
+        }
+    }
+
+    /** v0.13 项目只读投影：能力未就绪即显示原因，不发请求。 */
+    fun loadProjects() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "projects", "项目")
+        if (gate != null) {
+            _state.update { it.copy(projectsView = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(projectsView = LoadState.Loading) }
+        projectsJob?.cancel()
+        projectsJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchProjects() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                it.copy(
+                    projectsView = when (result) {
+                        is ApiResult.Success -> LoadState.Ready(result.value)
+                        is ApiResult.Failure -> LoadState.Failed(result.displayMessage())
+                    }
+                )
+            }
+        }
+    }
+
     // ---------- v0.11.3 外部应用入口：状态探测 / 安装 / 打开 / 卸载 ----------
 
     /** 实测目标应用状态（进入页面 / 返回时调用；不缓存旧值）。 */
@@ -1692,6 +1749,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.emotion is LoadState.Idle) loadEmotion()
                 if (snapshot.memory is LoadState.Idle) loadMemory()
                 if (snapshot.modelsView is LoadState.Idle) loadModels()
+                if (snapshot.agentsView is LoadState.Idle) loadAgents()
+                if (snapshot.projectsView is LoadState.Idle) loadProjects()
             }
         }
     }
