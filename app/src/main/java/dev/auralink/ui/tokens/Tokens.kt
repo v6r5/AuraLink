@@ -58,6 +58,69 @@ object WbColor {
         val errorContainer = Color(0xFF8C1D18)
         val onErrorContainer = Color(0xFFFFDAD6)
     }
+
+    /** 高对比：白底黑字，无障碍优先。 */
+    object HighContrast {
+        val brand = Color(0xFF0033CC)
+        val brandSoft = Color(0xFFD6E0FF)
+        val bg = Color(0xFFFFFFFF)
+        val surface = Color(0xFFFFFFFF)
+        val surfaceAlt = Color(0xFFF2F2F2)
+        val border = Color(0xFF000000)
+        val text = Color(0xFF000000)
+        val textSub = Color(0xFF1A1A1A)
+        val textFaint = Color(0xFF4D4D4D)
+        val success = Color(0xFF00662E)
+        val warning = Color(0xFF7A4A00)
+        val danger = Color(0xFFB00020)
+        val info = Color(0xFF004C66)
+        val onBrand = Color(0xFFFFFFFF)
+        val onBrandContainer = Color(0xFF000000)
+        val errorContainer = Color(0xFFFFDAD6)
+        val onErrorContainer = Color(0xFF410002)
+    }
+
+    /** 品牌：indigo 品牌化浅色。 */
+    object Brand {
+        val brand = Color(0xFF1F4FD8)
+        val brandSoft = Color(0xFFDCE4FF)
+        val bg = Color(0xFFEEF2FF)
+        val surface = Color(0xFFFFFFFF)
+        val surfaceAlt = Color(0xFFE3E9FF)
+        val border = Color(0xFFC9D4F5)
+        val text = Color(0xFF0F1730)
+        val textSub = Color(0xFF33406B)
+        val textFaint = Color(0xFF6B7699)
+        val success = Color(0xFF1A7F4B)
+        val warning = Color(0xFF9A5B00)
+        val danger = Color(0xFFB3261E)
+        val info = Color(0xFF0F6E8C)
+        val onBrand = Color(0xFFFFFFFF)
+        val onBrandContainer = Color(0xFF00174A)
+        val errorContainer = Color(0xFFFFDAD6)
+        val onErrorContainer = Color(0xFF410002)
+    }
+
+    /** 纸质：暖纸护眼。 */
+    object Paper {
+        val brand = Color(0xFF8A5A2B)
+        val brandSoft = Color(0xFFEADBC4)
+        val bg = Color(0xFFF5EFE6)
+        val surface = Color(0xFFFBF7F0)
+        val surfaceAlt = Color(0xFFEDE4D6)
+        val border = Color(0xFFD9CCB8)
+        val text = Color(0xFF2B2417)
+        val textSub = Color(0xFF4A3F30)
+        val textFaint = Color(0xFF6E6353)
+        val success = Color(0xFF3F6B2A)
+        val warning = Color(0xFF8A5A00)
+        val danger = Color(0xFF9C2B20)
+        val info = Color(0xFF2F5F73)
+        val onBrand = Color(0xFFFFFFFF)
+        val onBrandContainer = Color(0xFF2B1C0B)
+        val errorContainer = Color(0xFFF3DAD5)
+        val onErrorContainer = Color(0xFF3A0B06)
+    }
 }
 
 /**

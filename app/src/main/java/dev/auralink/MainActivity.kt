@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -29,12 +30,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: AuraLinkViewModel = viewModel()
             val state by viewModel.state.collectAsState()
-            val dark = when (state.themeMode) {
-                dev.auralink.data.ThemeMode.LIGHT -> false
-                dev.auralink.data.ThemeMode.DARK -> true
-                dev.auralink.data.ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+            val style = when (state.themeMode) {
+                dev.auralink.data.ThemeMode.LIGHT -> dev.auralink.ui.WbThemeStyle.LIGHT
+                dev.auralink.data.ThemeMode.DARK -> dev.auralink.ui.WbThemeStyle.DARK
+                dev.auralink.data.ThemeMode.HIGH_CONTRAST -> dev.auralink.ui.WbThemeStyle.HIGH_CONTRAST
+                dev.auralink.data.ThemeMode.BRAND -> dev.auralink.ui.WbThemeStyle.BRAND
+                dev.auralink.data.ThemeMode.PAPER -> dev.auralink.ui.WbThemeStyle.PAPER
+                dev.auralink.data.ThemeMode.SYSTEM -> dev.auralink.ui.WbThemeStyle.fromSystem(androidx.compose.foundation.isSystemInDarkTheme())
             }
-            AuraLinkTheme(darkTheme = dark) {
+            LaunchedEffect(style) {
+                val c = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                c.isAppearanceLightStatusBars = !style.isDark
+                c.isAppearanceLightNavigationBars = !style.isDark
+            }
+            AuraLinkTheme(style = style) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

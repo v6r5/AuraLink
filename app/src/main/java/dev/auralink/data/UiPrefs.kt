@@ -18,8 +18,11 @@ enum class FrontMode(val key: String, val label: String) {
 /** v0.14 SET-002 外观：主题模式（跟随系统/浅色/深色）。 */
 enum class ThemeMode(val key: String, val label: String) {
     SYSTEM("system", "跟随系统"),
-    LIGHT("light", "浅色"),
-    DARK("dark", "深色")
+    LIGHT("light", "白"),
+    DARK("dark", "黑"),
+    HIGH_CONTRAST("high_contrast", "高对比"),
+    BRAND("brand", "品牌"),
+    PAPER("paper", "纸质")
 }
 
 /** 宽屏左右侧栏的折叠偏好（v0.10.1 双侧栏壳）；仅界面偏好，不存业务数据。 */
