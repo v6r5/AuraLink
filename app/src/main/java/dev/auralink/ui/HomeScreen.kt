@@ -168,7 +168,8 @@ fun HomeScreen(
     onRefreshMaintenance: () -> Unit = {},
     onSetThemeMode: (ThemeMode) -> Unit = {},
     onRefreshChats: () -> Unit = {},
-    onRefreshFeedback: () -> Unit = {}
+    onRefreshFeedback: () -> Unit = {},
+    onSubmitFeedback: (String, String, String) -> Unit = { _, _, _ -> }
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -314,7 +315,8 @@ fun HomeScreen(
                 onRefreshMaintenance = onRefreshMaintenance,
                 onSetThemeMode = onSetThemeMode,
                 onRefreshChats = onRefreshChats,
-                onRefreshFeedback = onRefreshFeedback
+                onRefreshFeedback = onRefreshFeedback,
+                onSubmitFeedback = onSubmitFeedback
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -381,7 +383,8 @@ private fun ConnectedContent(
     onRefreshMaintenance: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onRefreshChats: () -> Unit,
-    onRefreshFeedback: () -> Unit
+    onRefreshFeedback: () -> Unit,
+    onSubmitFeedback: (String, String, String) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -506,6 +509,9 @@ private fun ConnectedContent(
                     maintenanceView = state.maintenanceView,
                     feedbackView = state.feedbackView,
                     onRefreshFeedback = onRefreshFeedback,
+                    feedbackSubmitBusy = state.feedbackSubmitBusy,
+                    feedbackMessage = state.feedbackMessage,
+                    onSubmitFeedback = onSubmitFeedback,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1583,6 +1589,9 @@ private fun MineTab(
     maintenanceView: LoadState<MaintenanceInfo>,
     feedbackView: LoadState<List<FeedbackTicket>>,
     onRefreshFeedback: () -> Unit,
+    feedbackSubmitBusy: Boolean,
+    feedbackMessage: String?,
+    onSubmitFeedback: (String, String, String) -> Unit,
     onRefreshMaintenance: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     frontMode: FrontMode,
@@ -1696,10 +1705,34 @@ private fun MineTab(
             Text("跟随系统；应用内切换待后续（契约/系统 API 支持后接入）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        SectionCard("反馈（只读）") {
+        SectionCard("反馈") {
+            var composing by remember { mutableStateOf(false) }
+            var fType by remember { mutableStateOf("Bug") }
+            var fTitle by remember { mutableStateOf("") }
+            var fDesc by remember { mutableStateOf("") }
             ReadOnlyRows("我的反馈", feedbackView, onRefreshFeedback) { t ->
                 (t.title ?: t.id) + (t.status?.let { " · " + it } ?: "")
             }
+            Spacer(Modifier.height(8.dp))
+            if (!composing) {
+                Button(onClick = { composing = true }) { Text("新建反馈") }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Bug", "异常", "建议").forEach { tp ->
+                        OutlinedButton(onClick = { fType = tp }) { Text(if (fType == tp) "• " + tp else tp) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = fTitle, onValueChange = { fTitle = it }, label = { Text("标题") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = fDesc, onValueChange = { fDesc = it }, label = { Text("描述") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onSubmitFeedback(fType, fTitle, fDesc) }, enabled = !feedbackSubmitBusy) { Text(if (feedbackSubmitBusy) "提交中…" else "提交") }
+                    TextButton(onClick = { composing = false }) { Text("取消") }
+                }
+            }
+            feedbackMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
 
         SectionCard("外观") {

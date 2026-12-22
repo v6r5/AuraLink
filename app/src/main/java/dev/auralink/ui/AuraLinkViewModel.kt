@@ -158,6 +158,9 @@ data class UiState(
     val chatsView: LoadState<List<ChatInfo>> = LoadState.Idle,
     /** v0.17 反馈/工单只读投影（适配层先行）。 */
     val feedbackView: LoadState<List<FeedbackTicket>> = LoadState.Idle,
+    /** v0.17 FB-002 新建反馈：提交状态与回执/错误文案。 */
+    val feedbackSubmitBusy: Boolean = false,
+    val feedbackMessage: String? = null,
     /** v0.11.3 外部应用入口：状态只来自真实探测。 */
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
@@ -278,6 +281,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var storageJob: Job? = null
     private var chatsJob: Job? = null
     private var feedbackJob: Job? = null
+    private var feedbackComposeKey: String? = null
     private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
@@ -1637,6 +1641,39 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                         is ApiResult.Failure -> LoadState.Failed(result.displayMessage())
                     }
                 )
+            }
+        }
+    }
+
+    /** v0.17 FB-002 新建反馈（写；VM 内生成/复用幂等键，成功后作废并重载列表）。 */
+    fun submitFeedback(type: String, title: String, description: String) {
+        val t = type.trim()
+        val ti = title.trim()
+        if (t.isEmpty() || ti.isEmpty()) {
+            _state.update { it.copy(feedbackMessage = "类型和标题必填") }
+            return
+        }
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "feedback", "反馈")
+        if (gate != null) {
+            _state.update { it.copy(feedbackMessage = gate) }
+            return
+        }
+        val key = feedbackComposeKey ?: newIdempotencyKey("feedback").also { feedbackComposeKey = it }
+        _state.update { it.copy(feedbackSubmitBusy = true, feedbackMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).submitFeedback(t, ti, description.trim(), null, key)
+            }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> {
+                    feedbackComposeKey = null
+                    _state.update { it.copy(feedbackSubmitBusy = false, feedbackMessage = "已提交：" + result.value.id) }
+                    loadFeedback()
+                }
+                is ApiResult.Failure -> _state.update { it.copy(feedbackSubmitBusy = false, feedbackMessage = result.displayMessage()) }
             }
         }
     }
