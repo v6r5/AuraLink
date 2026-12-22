@@ -75,6 +75,22 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_THEME, mode.key).apply()
     }
 
+    /** v0.23 功能预设档位（默认 INITIAL）。 */
+    fun featurePreset(): FeaturePreset = FeaturePreset.byKey(prefs.getString(KEY_FEATURE_PRESET, null))
+
+    fun setFeaturePreset(preset: FeaturePreset) {
+        prefs.edit().putString(KEY_FEATURE_PRESET, preset.key).apply()
+    }
+
+    /** 自定义档位下已启用的功能 id 集合（逗号分隔；缺省=空集）。 */
+    fun featureCustom(): Set<String> =
+        (prefs.getString(KEY_FEATURE_CUSTOM, "") ?: "")
+            .split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+    fun setFeatureCustom(ids: Set<String>) {
+        prefs.edit().putString(KEY_FEATURE_CUSTOM, ids.joinToString(",")).apply()
+    }
+
     private companion object {
         const val KEY_MODE = "front_mode"
         const val KEY_BACKEND_URL = "backend_health_url"
@@ -83,5 +99,7 @@ class UiPrefs(context: Context) {
         const val KEY_RIGHT_COLLAPSED = "sidebar_right_collapsed"
         const val KEY_MEDIUM_LEFT_EXPANDED = "sidebar_medium_left_expanded"
         const val KEY_THEME = "theme_mode"
+        const val KEY_FEATURE_PRESET = "feature_preset"
+        const val KEY_FEATURE_CUSTOM = "feature_custom"
     }
 }

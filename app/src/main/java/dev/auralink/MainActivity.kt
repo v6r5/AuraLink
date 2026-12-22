@@ -137,7 +137,10 @@ class MainActivity : ComponentActivity() {
                             onRefreshKnowledge = viewModel::loadKnowledge,
                             onOpenKnowledgeDetail = viewModel::loadKnowledgeDetail,
                             onRefreshPlugins = viewModel::loadPlugins,
-                            onRefreshBackups = viewModel::loadBackups
+                            onRefreshBackups = viewModel::loadBackups,
+                            onRefreshSecurity = viewModel::loadSecurity,
+                            onSetFeaturePreset = viewModel::setFeaturePreset,
+                            onToggleFeature = viewModel::toggleFeature
                             )
                         }
                     }

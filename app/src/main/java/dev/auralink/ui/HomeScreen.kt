@@ -71,6 +71,10 @@ import dev.auralink.data.KnowledgeBase
 import dev.auralink.data.KnowledgeBaseDetail
 import dev.auralink.data.PluginInfo
 import dev.auralink.data.BackupInfo
+import dev.auralink.data.SecurityItem
+import dev.auralink.data.FeaturePreset
+import dev.auralink.data.FeatureCatalog
+import dev.auralink.data.FeatureItem
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -183,7 +187,10 @@ fun HomeScreen(
     onRefreshKnowledge: () -> Unit = {},
     onOpenKnowledgeDetail: (String) -> Unit = {},
     onRefreshPlugins: () -> Unit = {},
-    onRefreshBackups: () -> Unit = {}
+    onRefreshBackups: () -> Unit = {},
+    onRefreshSecurity: () -> Unit = {},
+    onSetFeaturePreset: (FeaturePreset) -> Unit = {},
+    onToggleFeature: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -338,7 +345,10 @@ fun HomeScreen(
                 onRefreshKnowledge = onRefreshKnowledge,
                 onOpenKnowledgeDetail = onOpenKnowledgeDetail,
                 onRefreshPlugins = onRefreshPlugins,
-                onRefreshBackups = onRefreshBackups
+                onRefreshBackups = onRefreshBackups,
+                onRefreshSecurity = onRefreshSecurity,
+                onSetFeaturePreset = onSetFeaturePreset,
+                onToggleFeature = onToggleFeature
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -414,7 +424,10 @@ private fun ConnectedContent(
     onRefreshKnowledge: () -> Unit,
     onOpenKnowledgeDetail: (String) -> Unit,
     onRefreshPlugins: () -> Unit,
-    onRefreshBackups: () -> Unit
+    onRefreshBackups: () -> Unit,
+    onRefreshSecurity: () -> Unit,
+    onSetFeaturePreset: (FeaturePreset) -> Unit,
+    onToggleFeature: (String, Boolean) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -558,6 +571,12 @@ private fun ConnectedContent(
                     onRefreshPlugins = onRefreshPlugins,
                     backupsView = state.backupsView,
                     onRefreshBackups = onRefreshBackups,
+                    securityView = state.securityView,
+                    onRefreshSecurity = onRefreshSecurity,
+                    featurePreset = state.featurePreset,
+                    featureCustom = state.featureCustom,
+                    onSetFeaturePreset = onSetFeaturePreset,
+                    onToggleFeature = onToggleFeature,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1647,6 +1666,12 @@ private fun MineTab(
     onRefreshPlugins: () -> Unit,
     backupsView: LoadState<List<BackupInfo>>,
     onRefreshBackups: () -> Unit,
+    securityView: LoadState<List<SecurityItem>>,
+    onRefreshSecurity: () -> Unit,
+    featurePreset: FeaturePreset,
+    featureCustom: Set<String>,
+    onSetFeaturePreset: (FeaturePreset) -> Unit,
+    onToggleFeature: (String, Boolean) -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     diagnosticsExportMessage: String?,
@@ -1678,6 +1703,7 @@ private fun MineTab(
 ) {
     val meta = connection.meta
     val health = connection.health
+    val featVisible = FeatureCatalog.resolve(featurePreset, featureCustom)
 
     Column(
         modifier = Modifier
@@ -1760,19 +1786,25 @@ private fun MineTab(
             }
         }
 
-        SectionCard("备份（只读）") {
+        if ("security" in featVisible) SectionCard("安全（只读）") {
+            ReadOnlyRows("安全检查", securityView, onRefreshSecurity, label = { s ->
+                (s.title ?: s.id) + (s.status?.let { " · " + it } ?: "") + (s.severity?.let { " · " + it } ?: "")
+            })
+        }
+
+        if ("backups" in featVisible) SectionCard("备份（只读）") {
             ReadOnlyRows("备份", backupsView, onRefreshBackups, label = { b ->
                 (b.createdAt ?: b.id) + (b.size?.let { " · " + it + "B" } ?: "") + (b.status?.let { " · " + it } ?: "")
             })
         }
 
-        SectionCard("插件（只读）") {
+        if ("plugins" in featVisible) SectionCard("插件（只读）") {
             ReadOnlyRows("插件", pluginsView, onRefreshPlugins, label = { p ->
                 (p.name ?: p.id) + (p.version?.let { " v" + it } ?: "") + (p.status?.let { " · " + it } ?: "")
             })
         }
 
-        SectionCard("知识库（只读）") {
+        if ("knowledge" in featVisible) SectionCard("知识库（只读）") {
             var kbDetailOpen by remember { mutableStateOf(false) }
             (knowledgeView as? LoadState.Ready)?.value?.let { list ->
                 if (list.isNotEmpty()) {
@@ -1807,7 +1839,7 @@ private fun MineTab(
             }
         }
 
-        SectionCard("通知（只读）") {
+        if ("notifications" in featVisible) SectionCard("通知（只读）") {
             var notifDetail by remember { mutableStateOf<NotificationItem?>(null) }
             (notificationsView as? LoadState.Ready)?.value?.let { list ->
                 val unread = list.count { it.unread == true }
@@ -1839,7 +1871,7 @@ private fun MineTab(
             Text("跟随系统；应用内切换待后续（契约/系统 API 支持后接入）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        SectionCard("反馈") {
+        if ("feedback" in featVisible) SectionCard("反馈") {
             var composing by remember { mutableStateOf(false) }
             var fType by remember { mutableStateOf("Bug") }
             var fTitle by remember { mutableStateOf("") }
@@ -1913,6 +1945,30 @@ private fun MineTab(
             feedbackMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
 
+        SectionCard("功能预设") {
+            Text("当前档位：" + featurePreset.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FeaturePreset.entries.forEach { p ->
+                    OutlinedButton(onClick = { onSetFeaturePreset(p) }) { Text(if (featurePreset == p) "• " + p.label else p.label) }
+                }
+            }
+            Text("档位仅控制 App 侧功能卡可见性；宿主能力缺失的项仍会置灰并注明原因，不伪造可用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (featurePreset == FeaturePreset.CUSTOM) {
+                Spacer(Modifier.height(6.dp))
+                FeatureCatalog.ITEMS.forEach { item ->
+                    val capStatus = item.capability?.let { key -> meta.capabilities.firstOrNull { it.key == key }?.status }
+                    val available = item.capability == null || capStatus == "ready"
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = { onToggleFeature(item.id, !(item.id in featureCustom)) }, enabled = available) {
+                            Text((if (item.id in featureCustom) "✓ " else "○ ") + item.label)
+                        }
+                        if (!available) Text("  （不可用：" + (capStatus ?: "能力缺失") + "）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
         SectionCard("外观") {
             Text("主题", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
@@ -1949,7 +2005,7 @@ private fun MineTab(
             TextButton(onClick = { clipboard.setText(AnnotatedString(diag)) }) { Text("复制诊断信息") }
         }
 
-        SectionCard("外部应用") {
+        if ("park" in featVisible) SectionCard("外部应用") {
             ParkInline(
                 state = parkState,
                 busy = parkBusy,
@@ -1962,7 +2018,7 @@ private fun MineTab(
             )
         }
 
-        SectionCard("智能体 / 项目（只读）") {
+        if ("agents_projects" in featVisible) SectionCard("智能体 / 项目（只读）") {
             ReadOnlyRows("智能体", agentsView, onRefreshAgents, label = { agent ->
                 (agent.name ?: agent.id) + (agent.status?.let { " · $it" } ?: "")
             })
@@ -1972,11 +2028,11 @@ private fun MineTab(
             })
         }
 
-        SectionCard("服务状态（只读）") {
+        if ("maintenance" in featVisible) SectionCard("服务状态（只读）") {
             MaintenanceRows(maintenanceView, onRefreshMaintenance)
         }
 
-        SectionCard("模型与用量") {
+        if ("models" in featVisible) SectionCard("模型与用量") {
             when (val view = modelsView) {
                 LoadState.Idle -> Text(
                     text = "进入「我的」时自动加载；能力未就绪会显示原因。",

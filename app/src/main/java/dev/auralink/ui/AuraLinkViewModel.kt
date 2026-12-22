@@ -42,6 +42,9 @@ import dev.auralink.data.KnowledgeBase
 import dev.auralink.data.KnowledgeBaseDetail
 import dev.auralink.data.PluginInfo
 import dev.auralink.data.BackupInfo
+import dev.auralink.data.SecurityItem
+import dev.auralink.data.FeaturePreset
+import dev.auralink.data.FeatureCatalog
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.ProviderInfo
 import dev.auralink.data.UsageInfo
@@ -160,6 +163,9 @@ data class UiState(
     val localStorageBytes: Long? = null,
     /** v0.14 SET-002 外观：主题模式。 */
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** v0.23 功能预设：档位 + 可见项集合。 */
+    val featurePreset: FeaturePreset = FeaturePreset.DEFAULT,
+    val featureCustom: Set<String> = emptySet(),
     /** v0.15 对话只读投影（适配层先行）。 */
     val chatsView: LoadState<List<ChatInfo>> = LoadState.Idle,
     /** v0.17 反馈/工单只读投影（适配层先行）。 */
@@ -177,6 +183,8 @@ data class UiState(
     val pluginsView: LoadState<List<PluginInfo>> = LoadState.Idle,
     /** v0.21 备份只读投影（适配层先行）。 */
     val backupsView: LoadState<List<BackupInfo>> = LoadState.Idle,
+    /** v0.22 安全只读投影（适配层先行）。 */
+    val securityView: LoadState<List<SecurityItem>> = LoadState.Idle,
     /** v0.17 FB-003 反馈详情四态投影（Ready.value 可为 null 表示无详情）。 */
     val feedbackDetail: LoadState<FeedbackDetail?> = LoadState.Idle,
     /** v0.17 FB-007 附件上传回执/错误。 */
@@ -308,6 +316,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var knowledgeJob: Job? = null
     private var pluginsJob: Job? = null
     private var backupsJob: Job? = null
+    private var securityJob: Job? = null
     private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
@@ -351,7 +360,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 )
             }
         }
-        _state.update { it.copy(themeMode = uiPrefs.themeMode()) }
+        _state.update { it.copy(themeMode = uiPrefs.themeMode(), featurePreset = uiPrefs.featurePreset(), featureCustom = uiPrefs.featureCustom()) }
     }
 
     /** 切换到另一台已保存的主机（v0.4 / G-20）：复用其地址与 token 后重新连接。 */
@@ -1828,6 +1837,20 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.22 安全总览只读：能力未就绪即显示原因，不发请求。 */
+    fun loadSecurity() {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "security", "安全")
+        if (gate != null) { _state.update { it.copy(securityView = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(securityView = LoadState.Loading) }
+        securityJob?.cancel()
+        securityJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchSecuritySummary() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(securityView = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
     /** v0.21 备份只读投影：能力未就绪即显示原因，不发请求。 */
     fun loadBackups() {
         val connection = (_state.value.connection as? Connection.Connected) ?: return
@@ -1933,6 +1956,28 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             }
         }
     }
+
+    /** v0.23 切换功能预设档；CUSTOM 进入时以全量做初始自定义集合（可再逐项关）。 */
+    fun setFeaturePreset(preset: FeaturePreset) {
+        val custom = if (preset == FeaturePreset.CUSTOM) {
+            _state.value.featureCustom.ifEmpty { FeatureCatalog.ALL_IDS }
+        } else _state.value.featureCustom
+        uiPrefs.setFeaturePreset(preset)
+        if (preset == FeaturePreset.CUSTOM) uiPrefs.setFeatureCustom(custom)
+        _state.update { it.copy(featurePreset = preset, featureCustom = custom) }
+    }
+
+    /** v0.23 自定义逐项开关（仅 CUSTOM 生效；持久化）。 */
+    fun toggleFeature(id: String, enabled: Boolean) {
+        val cur = _state.value.featureCustom.toMutableSet()
+        if (enabled) cur.add(id) else cur.remove(id)
+        uiPrefs.setFeaturePreset(FeaturePreset.CUSTOM)
+        uiPrefs.setFeatureCustom(cur)
+        _state.update { it.copy(featurePreset = FeaturePreset.CUSTOM, featureCustom = cur) }
+    }
+
+    /** v0.23 当前档位可见项集合。 */
+    fun featureVisibleIds(): Set<String> = FeatureCatalog.resolve(_state.value.featurePreset, _state.value.featureCustom)
 
     /** v0.14 SET-002 外观：切换主题（持久化 + 立即生效）。 */
     fun setThemeMode(mode: ThemeMode) {
@@ -2122,6 +2167,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.knowledgeView is LoadState.Idle) loadKnowledge()
                 if (snapshot.pluginsView is LoadState.Idle) loadPlugins()
                 if (snapshot.backupsView is LoadState.Idle) loadBackups()
+                if (snapshot.securityView is LoadState.Idle) loadSecurity()
             }
         }
     }
