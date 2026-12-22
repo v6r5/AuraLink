@@ -777,6 +777,19 @@ private fun InboxTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // v0.14 HOME-001 简化：工作台总览（待审批 / 收件箱计数，来自既有只读投影，不新增端点）
+        if (activeFilter == null) {
+            item(key = "overview") {
+                SectionCard("工作台总览") {
+                    val approvalCount = (approvals as? LoadState.Ready)?.value?.items?.size
+                    val inboxCount = (inbox as? LoadState.Ready)?.value?.items?.size
+                    Text(
+                        text = "待审批：" + (approvalCount?.toString() ?: "—") + " · 收件箱：" + (inboxCount?.toString() ?: "—"),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
         // v0.8：收件箱 Tab 顶部固定「待审批」区，独立于收件箱自身可用性；
         // v0.10.1：侧栏筛选为其它分类时隐藏待审批区，只筛「待审批」时只显示待审批区。
         if (activeFilter == null || activeFilter == "approval") {
