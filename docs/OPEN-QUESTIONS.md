@@ -97,3 +97,11 @@
 +      → 每次交付都附证据（测试数、APK sha256）
 +```
 *** End Patch
+
+---
+
+## Q16 GenUI（dsh-genui）如何进入 App（待定）
+
+- 现状：dsh-genui 是 DSH Web 的 React 渲染插件（```` ```dsh-ui ```` 围栏），原生 Compose 页面不能直接复用。
+- 选项：A. 先在 AuraLink「DSH 原生 Web」模式里用（宿主安装 dsh-genui，零改动）；B. 原生 Compose 自研 GenUI 子集；C. Compose 内嵌 WebView 运行前端（与 ADR 0005 冲突，不建议）。
+- **用户 2026-12-22 回复：待定**（暂不排期；v0.11f 浏览器自动化桥接另行推进）。
