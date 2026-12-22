@@ -1865,6 +1865,48 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, envelope(normalized, availability('ready', [], 'filesProvider')));
     };
 
+    const handleFilesContent = async (res, url, scope) => {
+        if (scope !== 'read' && scope !== 'write') {
+            return sendError(res, 403, 'FORBIDDEN', '作用域不足');
+        }
+        if (!filesProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有文件提供方', { reason: 'NO_PROVIDER' });
+        }
+        const root = url.searchParams.get('root');
+        const subPath = url.searchParams.get('path') || '';
+        if (!root) {
+            return sendError(res, 400, 'VALIDATION_FAILED', '缺少 root', { reason: 'INVALID_PATH' });
+        }
+        if (!filesRoots.includes(root)) {
+            return sendError(res, 403, 'FORBIDDEN', 'root 不在宿主声明允许根内', { reason: 'INVALID_PATH' });
+        }
+        if (typeof filesProvider.read !== 'function') {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主文件提供方不支持读取文件内容', {
+                reason: 'NO_PROVIDER'
+            });
+        }
+        let raw;
+        try {
+            raw = await filesProvider.read({ root, path: subPath });
+        } catch (error) {
+            if (error && error.code === 'NOT_FOUND') {
+                return sendError(res, 404, 'NOT_FOUND', '文件不存在');
+            }
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取文件内容失败', {
+                reason: (error && error.code) || 'UPSTREAM_ERROR'
+            });
+        }
+        if (!raw || typeof raw.content !== 'string') {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '文件提供方返回的内容不合法');
+        }
+        const out = { content: raw.content };
+        if (typeof raw.truncated === 'boolean') out.truncated = raw.truncated;
+        const encoding = nonEmptyString(raw.encoding);
+        if (encoding !== undefined) out.encoding = encoding;
+        if (typeof raw.size === 'number' && Number.isFinite(raw.size)) out.size = raw.size;
+        return send(res, 200, envelope(out, availability('ready', [], 'filesProvider')));
+    };
+
     const handleReadonlyProjection = async (res, route) => {
         if (!route.provider) {
             return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', `宿主没有${route.label}提供方`, {
@@ -2209,6 +2251,11 @@ export function createAdapterHandler(options = {}) {
             if (method === 'GET' && /^\/agents\/[^/]+$/.test(path)) {
                 let aid; try { aid = decodeURIComponent(path.slice('/agents/'.length)); } catch { return sendError(res, 400, 'VALIDATION_FAILED', '智能体 id 编码非法'); }
                 return handleAgentDetail(res, scope, aid);
+            }
+
+            // 4b-files-content) 文件内容（v0.25，adapter-first）：GET /files/content
+            if (method === 'GET' && path === '/files/content') {
+                return handleFilesContent(res, url, scope);
             }
 
             // 4c) 只读投影：记忆 / 人格 / 情绪 / 线路 / 模型 / 用量
