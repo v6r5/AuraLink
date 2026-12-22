@@ -14,6 +14,7 @@
 ## 2. 实体关系
 
 ```
+hosts 1───* host_lines  （一台宿主的 1..N 条候选地址，同一时刻只有一条「当前线路」）
 hosts 1───* audit      （一台宿主的多条操作留痕）
 hosts 1───* outbox     （断网时针对该宿主的待发写请求）
 meta   1───1 hosts     （key=active_host_id，记录当前选中哪台）
@@ -32,6 +33,7 @@ CREATE TABLE hosts (
     group_tag      TEXT NOT NULL DEFAULT '',    -- 分组：local / home / office / backup
     network_tag    TEXT NOT NULL DEFAULT '',    -- 网络标签：lan / tailscale / public
     server_host_id TEXT NOT NULL DEFAULT '',    -- 宿主 /meta 返回的 hostId
+    active_line_id TEXT NOT NULL DEFAULT '',    -- 当前线路（host_lines.id）；DB v3 起
     last_status    TEXT NOT NULL DEFAULT 'unknown', -- unknown|reachable|unreachable
     last_seen_at   INTEGER,                     -- 最近一次成功连接（epoch ms）
     created_at     INTEGER NOT NULL
@@ -79,20 +81,46 @@ CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 -- 唯一使用的键：active_host_id
 ```
 
+### 3.5 `host_lines`（一台主机的线路候选，DB v3 / ADR-0007）
+
+```sql
+CREATE TABLE host_lines (
+    id          TEXT PRIMARY KEY NOT NULL,  -- lineId(hostId,url) 的稳定哈希，或 line-primary-<hostId>
+    host_id     TEXT NOT NULL,              -- 所属主机；跨主机不共享、不回退
+    url         TEXT NOT NULL,              -- 规范化地址（远程明文 http 不会写进来）
+    kind        TEXT NOT NULL DEFAULT 'lan',-- loopback|lan|tunnel|direct|ssh(预留)
+    label       TEXT NOT NULL DEFAULT '',  -- 用户标签：家里局域网 / 隧道，可空
+    priority    INTEGER NOT NULL DEFAULT 100, -- 探测顺序：小者先试
+    last_status TEXT NOT NULL DEFAULT 'unknown', -- unknown|ok|unreachable|not_adapter|unauthorized|host_mismatch|invalid
+    last_reason TEXT NOT NULL DEFAULT '',  -- 上一次失败的可读原因（UI 直接展示，不留「未知错误」）
+    last_ok_at  INTEGER,                    -- 最近一次成功（epoch ms），排序依据
+    last_try_at INTEGER,                    -- 最近一次探测（epoch ms），60s 冷却依据
+    created_at  INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_host_lines_url ON host_lines(host_id, url); -- 同主机同地址只一行
+CREATE INDEX idx_host_lines_host ON host_lines(host_id, priority);
+```
+
+> token 不在这张表：token 与主机绑定（一台主机所有线路共用一枚），避免换线路还要换凭据。
+> `hosts.base_url` 退化为「首选线路快照」：连接实际使用 `active_line_id` 指向的那条；
+> 同一时刻只有一条线路生效，探测失败才按优先级试下一条。
+
 ## 4. 保留策略（OPEN-QUESTIONS Q13 默认值）
 
 | 数据 | 保留 | 实现 |
 | --- | --- | --- |
 | `audit` | 30 天 | `prune()`：`DELETE FROM audit WHERE at < now-30d` |
 | `outbox` 已完成/已失败 | 7 天 | 只删 `status != 'pending'` 的旧行；**pending 永不自动删** |
-| `hosts` | 永久 | 仅用户手动删除 |
+| `hosts` / `host_lines` | 永久 | 仅用户手动删除（删主机时级联删线路） |
 
 ## 5. 迁移
 
 | 场景 | 处理 |
 | --- | --- |
 | v0.1–v0.3 只有 `SharedPreferences("host_connection")` | `HostStore.migrateLegacy()`：库为空且 prefs 有 `url`+`token` 时，插入一条 host 并设为 active；随后清除/忽略 prefs 旧键 |
-| 表结构变更 | `DB_VERSION++`，`onUpgrade` 直接重建三表（本地数据可重建：连接可从 prefs/用户重填，审计与待发队列是辅助数据） |
+| v1 → v2 | `ALTER TABLE audit ADD COLUMN trace_id`，既有审计记录保留（默认空串） |
+| v2 → v3 | `ALTER TABLE hosts ADD COLUMN active_line_id` + 建 `host_lines` + 按 `base_url` 回填首选线路（id 由 hostId 决定，可重复执行）；历史远程明文 http 标 `invalid` 不删除 |
+| 表结构变更 | `DB_VERSION++`，`onUpgrade` 优先做增量迁移；仅当结构异常/迁移抛错时才 `recreateAll`（本地数据可重建：连接可从用户重填，审计与待发队列是辅助数据） |
 | 卸载/清数据 | 库随 App 私有目录删除；`/sdcard/dsh` 的工作区不受影响 |
 
 ## 6. 契约侧模型（只读，不落库）

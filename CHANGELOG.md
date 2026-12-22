@@ -4,6 +4,38 @@
 
 ## [Unreleased]
 
+### v0.11.1 多线路候选（一主机多地址 + 探测择优）
+
+**数据层（P1）**
+- 新增 `HostLines`（`data/HostLines.kt`）：地址归一化（复用 `HostUrl`）、线路类型推断（loopback/lan/tunnel/direct）、探测排序（priority → 最近成功 → 最久未试）、60 秒失败冷却、`invalid` 不探测、状态码映射
+- 新增 `host_lines` 表与 `hosts.active_line_id`（DB v2 → v3）：一条主机可存多条候选地址，`UNIQUE(host_id,url)` 去重；迁移按 `base_url` 回填首选线路，历史远程明文 http 标 `invalid` 保留
+- `HostStore` 增 `lines/activeLine/saveLine/removeLine/activateLine/recordProbe/ensurePrimaryLine`；`load()` 返回当前线路地址；`save()` 新主机自动补首选线路
+- 修复 `upsertHost` 的 REPLACE 会清空 `active_line_id` 的隐患（现在显式带回）
+- 修复多线路下的主机重复：`HostStore.save(url, token, hostId, hostName, savedHostId)` 已知主机**按 id** 更新；只有首次连接才按 `base_url` 做自然键
+- `saveLine()` 编辑已有线路时保留 `last_status/last_ok_at/last_try_at`（REPLACE 不再清探测历史）
+
+**探测接入（P2）**
+- 新增 `HostProbe`（`data/HostProbe.kt`，纯逻辑）：`hostMismatch`（已记录 `serverHostId` 时 `/meta.hostId` 必须一致）、`classify`（404/405/410 → `not_adapter`，401/403 → `unauthorized`，网络失败 → `unreachable`，其它保留错误码）、`attemptsSummary`（逐条列已试线路与原因）、`switchedNotice`（换线非静默提示）
+- `AuraLinkViewModel.connect()` 改为多候选：按线路顺序两阶段探测（`/meta` 判适配层与身份 → `/health` 判可用），成功写 `last_ok_at` 并切当前线路；失败写 `last_status/last_reason` 后试下一条
+- 全部失败：`Connection.Unreachable` 带 `attempts`，连接页错误与断连卡片逐条显示原因，不用「未知错误」掩盖
+- 换线重试复用既有 `Idempotency-Key` 策略（失败保留键，重连不改键）
+
+**UI（P3）**
+- `/connect` 增「已保存线路」区：连接/重试/编辑/删除/添加（地址、标签、优先级 0–999），线路状态（可用/不可达/非适配层/鉴权失败/身份不符/地址违规）直接可见
+- 左栏主机卡显示当前线路标签；「我的」增线路表与「管理线路」入口
+- 连上后若前面有失败线路，顶部显示「已切换线路：…」提示条（可点掉，非静默）
+- 写操作确认框显示「目标主机 + 当前线路」（FR-8）
+- 内置 WebView 以 `HostUrl.origin()`（scheme+host+有效端口）为 `key`：换线路换源即重建，不沿用旧源 cookie（FR-9）
+
+**安全收口（随本版）**
+- release 开启 R8（`isMinifyEnabled/isShrinkResources`）并补 OkHttp 平台 `-dontwarn` 与枚举兜底 keep 规则；缺签名 Secrets 时不再回退 debug 签名（debug keystore 口令公开，可被同 applicationId 覆盖安装）
+- 内置 WebView 增站内导航白名单：只允许与当前 DSH 地址同源（scheme+host+有效端口）的 http/https，其余（`intent://`/`file://`/第三方 host）一律丢弃
+
+**测试与文档**
+- 新增 `HostProbeTest` 7 条、`HostUrlTest.origin` 1 条（JVM 128 → **136**）；`HostLinesTest` 11 条
+- 新增 `docs/SPEC-v0.11.1.md`、`docs/acceptance-v0.11.1.md`、`docs/adr/0007-host-line-candidates.md`；`docs/DATA-MODEL.md` 补 `host_lines` 与 v2→v3 迁移；`docs/STATUS.md` / `README.md` 同步
+- `tools/build-android-local.sh` / `tools/sync-shared.sh`：清理改为显式遍历（去掉 `find -exec rm -rf`，目标路径由变量拼出时更可控、便于审计）
+
 ### Backend M0
 - 新建 `backend/`（Node ≥ 22 / ESM / 零第三方依赖）：HTTP 入口、traceId JSON 日志（敏感键/私钥块/Bearer 自动脱敏）、严格配置校验与敏感键拒绝（`CONFIG_SECRET_FIELD`）、配置历史快照与原子保存、`/health` 四检查项、`/metrics` 计数器注册表
 - 仓库根新增 `auralink-config.json`（v1，不含密钥），初始化 `agent-memory/index.jsonl` 与 `config-history/`

@@ -4,7 +4,7 @@
 
 **最终目标**：可视化工作台 · 记忆引擎 · 桌宠世界 · vibecoding · SDD 规范驱动开发 · GitHub 管理。
 
-**当前状态**：`v0.11.0-debug` —— 只读投影 + 写路径（派活 / 停止 / 审批 / 对话）+ 多主机与本地审计 + 断网入队 + 前端双模式（原生 / DSH 原生 Web）+ 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计查看 / 后端 `/health` 分项 + token 迁 Android Keystore / 权限说明 / 依赖扫描 + 工具优先壳（双侧栏 + 路由返回栈 + 扩展注册表）+ **记忆只读投影与宠物域 P0（小屋 / 表达 / 设置）**；PR Agent 后端 M0–M2 已实现。详见 [docs/STATUS.md](docs/STATUS.md)、[docs/SPEC-v0.11.md](docs/SPEC-v0.11.md)。
+**当前状态**：`v0.11.1-debug` —— 只读投影 + 写路径（派活 / 停止 / 审批 / 对话）+ 多主机与本地审计 + 断网入队 + 前端双模式（原生 / DSH 原生 Web）+ 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计查看 / 后端 `/health` 分项 + token 迁 Android Keystore / 权限说明 / 依赖扫描 + 工具优先壳（双侧栏 + 路由返回栈 + 扩展注册表）+ 记忆只读投影与宠物域 P0 + **多线路候选（一主机多地址 + 探测择优）**；PR Agent 后端 M0–M2 已实现。详见 [docs/STATUS.md](docs/STATUS.md)、[docs/SPEC-v0.11.1.md](docs/SPEC-v0.11.1.md)。
 
 **边界**：本仓库只做**原生控制台**（Kotlin + Compose，默认原生壳；可选内置 WebView 承载宿主 Web，ADR 0005 / A24，D7 已部分撤销），沙箱部署 / Gecko 内核 / 开机自启属一体式方案（DSHBox 口径，A20），两者共用 `/host-adapter/v1`。手机侧完整使用链条见 [docs/DEPLOYMENT-GUIDE.md](docs/DEPLOYMENT-GUIDE.md)。
 
@@ -26,6 +26,7 @@
 - v0.10：设备 token 迁 Android Keystore（AES-256-GCM + 旧数据自动迁移/降级提示）、权限与隐私说明、Dependabot 依赖扫描
 - v0.10.1：工具优先壳（UI-REDESIGN Phase 1–4）—— `AppShell` 顶栏/固定 3 核心底栏/响应式左右侧栏与模态抽屉（折叠持久化）、路由 `Route` + 返回栈 `NavState`、编译期扩展注册表 `FeatureRegistry`（槽位/能力门禁/路由解析，不预建业务页）、收件箱/任务筛选写路由 query、后端健康独立页 `/ops/backend-health`、壳内 404
 - v0.11：记忆只读投影页 `/ext/memory`（摘要/条目/kind 筛选/只读导出）+ 宠物域 P0 `/ext/pet/{house,expression,settings}`（2D 化身 + 6 情绪投影 + 本机名称/皮肤偏好）+ 「我的」宠物与记忆卡片 + 右栏状态摘要；适配层可注入 `memoryProvider`/`personaProvider`/`emotionProvider` 接线 `/memory` `/persona` `/emotion`，`dev-mock-host --memory --pet` 演示
+- v0.11.1：多线路候选——一台主机可存多条地址（本机 / 局域网 / 隧道 / 公网），连接时按优先级两阶段探测（`/meta` 判适配层与 `hostId` → `/health` 判可用）择优；`/connect` 线路列表（连接/重试/编辑/删除/标签/优先级）、「已切换线路」非静默提示、断连卡片逐条列原因、写确认框显示目标主机 + 线路、内置 WebView 同源换线路即重建
 - 保存连接、重试、更换主机、断开连接
 
 ## 明确不做（当前）
@@ -58,7 +59,7 @@ tools/               辅助脚本（如无 git 时的 GitHub 发布脚本）
 2. 打 tag `v*` → `.github/workflows/release.yml` 构建并创建 GitHub Release，附 APK 与 SHA256。
 3. Release 签名密钥通过仓库 Secrets 注入（`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`）；未配置时回退 debug 签名，仅供内测安装。
 
-环境要求：JDK 17 / Android SDK 35 / Gradle 8.9 / Node ≥ 22。纯 Node 部分（契约 22 条 + 适配层 31 条 + 后端 66 条）不需要 Android 工具链；仓库不带 `gradlew`，本地构建统一走 `tools/build-android-local.sh`（自动注入 `/root/toolchain`，缺件时脚本直接报错退出）。完整步骤见 [docs/INSTALL.md](docs/INSTALL.md)。
+环境要求：JDK 17 / Android SDK 35 / Gradle 8.9 / Node ≥ 22。纯 Node 部分（契约 24 条 + 适配层 35 条 + 后端 66 条）不需要 Android 工具链；仓库不带 `gradlew`，本地构建统一走 `tools/build-android-local.sh`（自动注入 `/root/toolchain`，缺件时脚本直接报错退出）。完整步骤见 [docs/INSTALL.md](docs/INSTALL.md)。
 
 本地容器也有一套可用工具链（`/root/toolchain`：JDK 17 + Android SDK 35 + Gradle 8.9）；
 arm64 上用 `qemu-x86_64-static` 跑 Google 的 x86_64 `aapt2`，由脚本自动注入 override：
@@ -105,6 +106,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [docs/SPEC-v0.10.md](docs/SPEC-v0.10.md) / [docs/acceptance-v0.10.md](docs/acceptance-v0.10.md) —— 安全收口（Keystore token / 权限说明 / 依赖扫描）
 - [docs/SPEC-v0.10.1.md](docs/SPEC-v0.10.1.md) / [docs/acceptance-v0.10.1.md](docs/acceptance-v0.10.1.md) —— 工具优先壳（双侧栏 / 路由 / 扩展注册，UI-REDESIGN Phase 1–4）
 - [docs/SPEC-v0.11.md](docs/SPEC-v0.11.md) / [docs/acceptance-v0.11.md](docs/acceptance-v0.11.md) —— 记忆只读投影 + 宠物域 P0（小屋 / 表达 / 设置）
+- [docs/SPEC-v0.11.1.md](docs/SPEC-v0.11.1.md) / [docs/acceptance-v0.11.1.md](docs/acceptance-v0.11.1.md) —— 多线路候选（一主机多地址 + 探测择优）
 - [docs/UI-REDESIGN-SHELL.md](docs/UI-REDESIGN-SHELL.md) —— 工具优先前端设计（底部三核心 + 左右侧栏 + 路由/扩展机制，仅设计文档）
 - [docs/SPEC-adapter-v0.3.md](docs/SPEC-adapter-v0.3.md) —— 适配层写端点实现说明
 - [docs/DEPLOYMENT-GUIDE.md](docs/DEPLOYMENT-GUIDE.md) —— 手机端安装/权限/配对/保活/运维

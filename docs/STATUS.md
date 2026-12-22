@@ -1,13 +1,19 @@
-# 状态（2026-12-22 · v0.11.0 + Backend M2）
+# 状态（2026-12-22 · v0.11.1 + Backend M2）
 
 ## 当前版本
 
-`v0.11.0-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计页 / 后端 `/health` 分项 + token 迁 Android Keystore / 权限说明 / 依赖扫描 + **工具优先壳（双侧栏 + 路由返回栈 + 扩展注册表，UI-REDESIGN Phase 1–4）** + **记忆只读投影 + 宠物域 P0（小屋/表达/设置）**。
-APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 13 / 0.11.0-debug，10,496,729 B，sha256 `07a3631e…0acb4`，2026-12-22 全量重建产物）。
+`v0.11.1-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + 前端双模式（原生 / DSH 原生 Web）+ 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计页 / 后端 `/health` 分项 + token 迁 Android Keystore / 权限说明 / 依赖扫描 + 工具优先壳（双侧栏 + 路由返回栈 + 扩展注册表）+ 记忆只读投影 + 宠物域 P0 + **多线路候选（一主机多地址 + 探测择优）**。
+APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 14 / 0.11.1-debug，10,545,881 B，sha256 `bd9e582d…19c0`，2026-12-22 全量重建产物）。
 
 ## 已完成
 
 - 仓库骨架（本地，待推 GitHub）：`/root/工作台app开发/AuraLink`
+- **v0.11.1「多线路候选」（P1–P3 已实现，P4 真机待验）**：一台主机可存多条候选地址（本机/局域网/隧道/公网），连接时按优先级探测择优
+  - 数据层：`host_lines` 表 + `hosts.active_line_id`（DB v2→v3 增量迁移，按 `base_url` 回填首选线路，历史远程明文 http 标 `invalid` 不删除）；`HostLines` 纯逻辑（归一化/类型推断/排序/60s 冷却/状态映射）
+  - 探测接入：`HostProbe`（404→`not_adapter`、401/403→`unauthorized`、网络→`unreachable`、`hostId` 不符→`host_mismatch`）+ `connect()` 逐条两阶段探测；成功写 `last_ok_at` 并切线路，失败逐条记 `last_status/last_reason`，全失败时断连卡片列原因
+  - UI：`/connect` 线路列表（连接/重试/编辑/删除/添加、标签、优先级）、左栏当前线路标签、「我的」线路表、连上后「已切换线路」提示条、写确认框显示目标主机 + 线路、内置 WebView 按同源键重建
+  - 修复：多线路下 `save()` 误按 `base_url` 新建主机（改为已知主机按 id 更新）；`saveLine()` 不再清空探测历史
+  - 测试：`HostLinesTest` 11 + `HostProbeTest` 7 + `HostUrlTest.origin` 1（JVM 128→**136**）；见 `SPEC-v0.11.1.md` / `acceptance-v0.11.1.md` / `ADR-0007`
 - **v0.1「能装能连」**：Kotlin 2.0.21 + Compose + OkHttp；`/meta`、`/health`、URL 安全校验、连接持久化、三 Tab 壳、能力表与降级横幅
 - **v0.2「只读投影」**：收件箱 / 任务列表 / 任务详情（overview + messages / subtasks / outputs），`LoadState` 区分失败与空数据
 - **v0.3「写路径」**：派活 FAB（表单 + 二次确认）、任务动作（停止不可逆提示）、审批同意/拒绝（拒绝必填理由）；`Idempotency-Key` 一次性复用策略、`expectedVersion`、`VERSION_CONFLICT` 提示刷新、能力门禁、成功后重拉（无乐观更新）
@@ -21,7 +27,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 13 / 0.11.0-debu
 - **v0.10「安全收口」**：token 迁 Android Keystore（TokenCipher AES-256-GCM + TokenVault AndroidKeyStore；旧 SQLite/SharedPreferences 明文自动迁移并清除；不可用降级内存 + 首页提示）；权限与隐私说明（连接页 + 我的）；`.github/dependabot.yml` 四个生态；见 `SPEC-v0.10.md` / `acceptance-v0.10.md`
 - **v0.10.1「工具优先壳」**（UI-REDESIGN-SHELL Phase 1–4）：`ui/shell/` 新增 `AppShell`（顶栏 + 固定 3 核心底栏 + 响应式左右侧栏/模态抽屉 + 折叠持久化）、`Route`/`NavState` 路由返回栈、`FeatureRegistry` 编译期扩展注册表（槽位/能力门禁/路由解析，生产为空不预建业务页）、`TaskFilters`；`UiState` 用 `nav` 替代 `tab`/`selectedTaskId`/`auditOpen`（派生属性兼容）；左侧栏（主机/派活/刷新/收件箱与任务筛选/审计/后端健康/扩展区）与右侧栏（主机状态/待办队列/任务上下文/最近活动/快捷运维）；后端健康独立页 `/ops/backend-health`、壳内 404；见 `SPEC-v0.10.1.md` / `acceptance-v0.10.1.md`
 - **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`/events`（快照差分 + 游标）、`/approvals*`（注入提供方）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）、`POST /tasks/{id}/messages`；Bearer 鉴权 + 版本协商 + 幂等回执 24h
-- **测试**：JVM 117/117（含 Route 29 / FeatureRegistry 17 / TaskFilters 8 / PetDomain 10 / ReadOnlyProjection 6 / ReadOnlyEndpoint 3）、契约 24/24、适配层 35/35、后端 66/66
+- **测试**：JVM 136/136（含 Route 29 / FeatureRegistry 17 / TaskFilters 8 / PetDomain 10 / HostLines 11 / HostProbe 7 / HostUrl 5 / ReadOnlyProjection 6 / ReadOnlyEndpoint 3）、契约 24/24、适配层 35/35、后端 66/66
 - **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/acceptance v0.1–v0.8、plan v0.1–v0.3、tasks v0.1–v0.4、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
 - **构建**：本地工具链（JDK 17 + SDK 35 + Gradle 8.9 + qemu aapt2）可产 debug/release；CI（契约测试 + 单测 + APK）/ Release（tag 触发、签名可选、SHA256）
 
@@ -30,6 +36,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 13 / 0.11.0-debu
 
 - `tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 53s，41 任务全量执行
 - JVM 单测 27/27；契约 21/21；适配层 26/26
+- **v0.11.1 全量验证（2026-12-22）**：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 55s，41 任务全部 executed；JVM 136/136；契约 24/24、适配层 35/35、后端 66/66；`assembleRelease`（R8 + lintVitalRelease）BUILD SUCCESSFUL 1m24s；APK versionCode 14 / 0.11.1-debug，10,545,881 B，sha256 `bd9e582d…19c0`；`dev-mock-host 3999` 冒烟：`/meta` 200（能力 ready）、无 token 401、非适配层路径 404（与 `HostProbe.classify` 判据一致）
 - **v0.11.0 全量验证（2026-12-22）**：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 46s；JVM 117/117；契约 24/24、适配层 35/35、后端 66/66；APK 10,496,729 B，sha256 `07a3631e…0acb4`；`dev-mock-host 3998 --memory --pet` 冒烟：meta 三项 ready、/memory 3 条、/persona 小蓝、/emotion calm
 - **v0.10.1 全量验证（2026-12-22）**：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL 41s（`--rerun-tasks` 全量重建）；JVM 98/98；契约 22/22、适配层 31/31、后端 66/66；APK 10,414,809 B，sha256 `61e42316…57124`
 - **v0.4 数据层**：SQLite `hosts/audit/outbox`（`LocalDb.kt`），旧 SharedPreferences 自动迁移；「我的」Tab 列主机并切换
@@ -49,12 +56,13 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 13 / 0.11.0-debu
 
 ## 等待用户
 
-1. 真机安装 0.10.1 APK（`/sdcard/dsh/dist` 或本地产物），验收窄/中/宽屏双侧栏、抽屉与返回键、筛选、折叠持久化与明暗主题（本机 Shizuku 不可用，未自动安装）。
-2. 推送 GitHub：回「推」后按惯例提交并 `node tools/push-to-github.mjs`，看 Actions 产物。
-3. 下一里程碑 v0.11（记忆引擎 + 宠物域 P0）仍需先定记忆/宠物契约 minor 或 provider 注入方案（当前契约 v1 无 `/memory`、无宠物端点）。
-4. 若要继续做扩展业务页，先走 `FeatureRegistry` 注册并在 SPEC/ADR 定义能力依赖与 `parentCore`。
+1. **真机装 0.11.1 APK**（`/sdcard/dsh/dist` 或本地产物）验收多线路：连接页增删线路/改优先级、断网后自动换下一条并出现「已切换线路」提示、全线路失败时断连卡片逐条列原因、写确认框显示目标主机 + 线路；顺带回归窄/中/宽屏双侧栏与返回键（本机 Shizuku 不可用，未自动安装）。
+2. **v0.11.0→v0.11.1 升级迁移**（AC-6）：需真机覆盖安装验证 `host_lines` 回填、审计与待发队列不丢（JVM 无 SQLite 运行时，无法在此容器取证）。
+3. 推送 GitHub：回「推」后按惯例提交并 `node tools/push-to-github.mjs`，看 Actions 产物。
+4. 下一里程碑 **v0.11.2**（适配层接线 `providers/models/model-selection/usage` + App 按主机展示）仍需契约 minor 或 provider 注入方案定稿。
+5. 若要继续做扩展业务页，先走 `FeatureRegistry` 注册并在 SPEC/ADR 定义能力依赖与 `parentCore`。
 
-## 下一步（v0.11 候选）
+## 下一步（v0.11.2 候选）
 
 - 记忆引擎（只读 + 导入导出）+ 适配层 `/memory` 接线（需契约 minor 或 provider 注入）
 - 宠物域 P0（小屋/表达/设置）作为 `FeatureModule id=pet, parentCore=ME` 接入 `/ext/pet/*`；页面内 2D 化身与 6 情绪投影（只投影 `dsh-world-core`，不伪造）
