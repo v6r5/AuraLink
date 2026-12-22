@@ -63,6 +63,7 @@ import dev.auralink.data.HostProfile
 import dev.auralink.data.ParkApps
 import dev.auralink.data.ParkBootstrapStage
 import dev.auralink.data.ParkRootChoice
+import dev.auralink.data.MemoryItem
 import dev.auralink.data.ParkState
 import dev.auralink.data.AgentInfo
 import dev.auralink.data.ProjectInfo
@@ -210,6 +211,7 @@ fun HomeScreen(
     onLoadFileContent: (String, String) -> Unit = { _, _ -> },
     onRefreshLibrary: () -> Unit = {},
     onChooseParkRoot: (ParkRootChoice) -> Unit = {},
+    onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> },
     notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
     notifSaveMessage: String? = null,
     onLoadNotifSettings: () -> Unit = {},
@@ -382,7 +384,8 @@ fun HomeScreen(
                 onLoadFiles = onLoadFiles,
                 onLoadFileContent = onLoadFileContent,
                 onRefreshLibrary = onRefreshLibrary,
-                onChooseParkRoot = onChooseParkRoot
+                onChooseParkRoot = onChooseParkRoot,
+                onUpdateMemory = onUpdateMemory
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -469,6 +472,7 @@ private fun ConnectedContent(
     onLoadFileContent: (String, String) -> Unit,
     onRefreshLibrary: () -> Unit,
     onChooseParkRoot: (ParkRootChoice) -> Unit,
+    onUpdateMemory: (MemoryItem, String) -> Unit,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -839,7 +843,8 @@ private fun ExtensionRouteView(
     onOpenRoute: (Route) -> Unit,
     onPetNameChange: (String) -> Unit,
     onPetSkinChange: (String) -> Unit,
-    onRefreshMemory: () -> Unit
+    onRefreshMemory: () -> Unit,
+    onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> }
 ) {
     when (val resolution = registry.resolve(route, capabilityStatusMap(connection))) {
         is RouteResolution.Extension -> when (resolution.module.id) {
@@ -855,7 +860,9 @@ private fun ExtensionRouteView(
 
             AppFeatures.MEMORY_MODULE_ID -> MemoryRouteView(
                 memory = state.memory,
-                onRetry = onRefreshMemory
+                onRetry = onRefreshMemory,
+                onUpdateMemory = onUpdateMemory,
+                saveMessage = state.memorySaveMessage
             )
 
             else -> Column(

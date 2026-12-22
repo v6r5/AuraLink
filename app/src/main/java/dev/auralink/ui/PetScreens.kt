@@ -35,6 +35,7 @@ import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import dev.auralink.data.CapabilityLabels
 import dev.auralink.data.Emotion
+import dev.auralink.data.MemoryItem
 import dev.auralink.data.MemoryPage
 import dev.auralink.data.Persona
 import dev.auralink.data.PetSkin
@@ -395,11 +396,15 @@ private fun PetSettingsPage(
 @Composable
 internal fun MemoryRouteView(
     memory: LoadState<MemoryPage>,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> },
+    saveMessage: String? = null
 ) {
     val context = LocalContext.current
     var kindFilter by remember { mutableStateOf<String?>(null) }
     var exportText by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<MemoryItem?>(null) }
+    var editText by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -467,8 +472,25 @@ internal fun MemoryRouteView(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (saveMessage != null) {
+                            Text(saveMessage, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         visible.forEach { item ->
                             Column(Modifier.padding(top = 8.dp)) {
+                                if (editing?.id == item.id) {
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = editText,
+                                        onValueChange = { editText = it },
+                                        label = { Text("内容") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row {
+                                        TextButton(onClick = { onUpdateMemory(item, editText); editing = null }) { Text("保存") }
+                                        TextButton(onClick = { editing = null }) { Text("取消") }
+                                    }
+                                } else {
+                                    TextButton(onClick = { editing = item; editText = item.text }) { Text("编辑") }
+                                }
                                 Text(
                                     text = item.text,
                                     style = MaterialTheme.typography.bodyMedium

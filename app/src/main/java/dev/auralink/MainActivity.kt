@@ -157,6 +157,7 @@ class MainActivity : ComponentActivity() {
                             onLoadFileContent = viewModel::loadFileContent,
                             onRefreshLibrary = viewModel::loadLibrary,
                             onChooseParkRoot = viewModel::chooseParkRoot,
+                            onUpdateMemory = { item, text -> viewModel.updateMemory(item.id, text, item.version ?: 0) },
                             onLoadNotifSettings = viewModel::loadNotificationSettings,
                             onSaveNotifSettings = viewModel::saveNotificationSettings
                             )
