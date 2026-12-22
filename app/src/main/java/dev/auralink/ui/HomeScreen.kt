@@ -490,6 +490,7 @@ private fun ConnectedContent(
                     maintenanceView = state.maintenanceView,
                     onRefreshMaintenance = onRefreshMaintenance,
                     frontMode = state.frontMode,
+                    localStorageBytes = state.localStorageBytes,
                     outboxPending = state.outboxPending,
                     onFlushOutbox = onFlushOutbox,
                     backendUrl = state.backendUrl,
@@ -1537,6 +1538,7 @@ private fun MineTab(
     maintenanceView: LoadState<MaintenanceInfo>,
     onRefreshMaintenance: () -> Unit,
     frontMode: FrontMode,
+    localStorageBytes: Long?,
     outboxPending: Int,
     onFlushOutbox: () -> Unit,
     onOpenAudit: () -> Unit,
@@ -1648,6 +1650,10 @@ private fun MineTab(
             Text("宿主：" + meta.hostName + " · DSH " + meta.dshVersion, style = MaterialTheme.typography.bodySmall)
             Text("适配层 " + meta.adapterVersion + " · 契约 v" + meta.contractMajor + "." + meta.contractMinor, style = MaterialTheme.typography.bodySmall)
             Text("本地主机 " + hosts.size + " 个 · 待发队列 " + outboxPending + " 条", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "本地存储：" + (localStorageBytes?.let { b -> String.format("%.1f MB", b / (1024.0 * 1024.0)) } ?: "采集中…"),
+                style = MaterialTheme.typography.bodySmall
+            )
         }
 
         SectionCard("外部应用") {

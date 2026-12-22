@@ -147,6 +147,8 @@ data class UiState(
     val projectsView: LoadState<List<ProjectInfo>> = LoadState.Idle,
     /** v0.13 只读运维投影。 */
     val maintenanceView: LoadState<MaintenanceInfo> = LoadState.Idle,
+    /** v0.14 本地存储占用（cache+files+databases 合计，字节；null=未采集）。 */
+    val localStorageBytes: Long? = null,
     /** v0.11.3 外部应用入口：状态只来自真实探测。 */
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
@@ -264,6 +266,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var agentsJob: Job? = null
     private var projectsJob: Job? = null
     private var maintenanceJob: Job? = null
+    private var storageJob: Job? = null
     private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
@@ -1626,6 +1629,26 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.14 本地存储占用：cache/files/databases 合计（IO 计算，不阻塞主线程）。 */
+    fun loadLocalStorage() {
+        storageJob?.cancel()
+        storageJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val total = withContext(Dispatchers.IO) {
+                val cache = java.io.File(app.cacheDir?.path ?: "")
+                val files = java.io.File(app.filesDir?.path ?: "")
+                val db = java.io.File(app.applicationInfo.dataDir ?: "", "databases")
+                listOf(cache, files, db).sumOf { dirSizeBytes(it) }
+            }
+            _state.update { it.copy(localStorageBytes = total) }
+        }
+    }
+
+    private fun dirSizeBytes(dir: java.io.File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
     // ---------- v0.11.3 外部应用入口：状态探测 / 安装 / 打开 / 卸载 ----------
 
     /** 实测目标应用状态（进入页面 / 返回时调用；不缓存旧值）。 */
@@ -1781,6 +1804,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.agentsView is LoadState.Idle) loadAgents()
                 if (snapshot.projectsView is LoadState.Idle) loadProjects()
                 if (snapshot.maintenanceView is LoadState.Idle) loadMaintenance()
+                if (snapshot.localStorageBytes == null) loadLocalStorage()
             }
         }
     }
