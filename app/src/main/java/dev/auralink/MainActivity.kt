@@ -154,7 +154,8 @@ class MainActivity : ComponentActivity() {
                             onSetFeaturePreset = viewModel::setFeaturePreset,
                             onToggleFeature = viewModel::toggleFeature,
                             onLoadFiles = viewModel::loadFiles,
-                            onLoadFileContent = viewModel::loadFileContent
+                            onLoadFileContent = viewModel::loadFileContent,
+                            onRefreshLibrary = viewModel::loadLibrary
                             )
                         }
                     }

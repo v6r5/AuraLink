@@ -48,6 +48,7 @@ import dev.auralink.data.AgentDetail
 import dev.auralink.data.PluginInfo
 import dev.auralink.data.BackupInfo
 import dev.auralink.data.SecurityItem
+import dev.auralink.data.LibraryItem
 import dev.auralink.data.FeaturePreset
 import dev.auralink.data.FeatureCatalog
 import dev.auralink.data.FeedbackDetail
@@ -196,6 +197,8 @@ data class UiState(
     val backupsView: LoadState<List<BackupInfo>> = LoadState.Idle,
     /** v0.22 安全只读投影（适配层先行）。 */
     val securityView: LoadState<List<SecurityItem>> = LoadState.Idle,
+    /** v0.27 资料库只读投影。 */
+    val libraryView: LoadState<List<LibraryItem>> = LoadState.Idle,
     /** v0.25 文件浏览只读投影：目录列表 + 文件内容（adapter-first）。 */
     val filesView: LoadState<FileListPage> = LoadState.Idle,
     val fileContent: LoadState<FileContent?> = LoadState.Idle,
@@ -334,6 +337,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var pluginsJob: Job? = null
     private var backupsJob: Job? = null
     private var securityJob: Job? = null
+    private var libraryJob: Job? = null
     private var filesJob: Job? = null
     private var fileContentJob: Job? = null
     private var parkJob: Job? = null
@@ -1884,6 +1888,20 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.27 资料库只读投影：能力未就绪即显示原因，不发请求。 */
+    fun loadLibrary() {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "library", "资料库")
+        if (gate != null) { _state.update { it.copy(libraryView = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(libraryView = LoadState.Loading) }
+        libraryJob?.cancel()
+        libraryJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchLibraryItems() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(libraryView = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
     /** v0.22 安全总览只读：能力未就绪即显示原因，不发请求。 */
     fun loadSecurity() {
         val connection = (_state.value.connection as? Connection.Connected) ?: return
@@ -2257,6 +2275,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.pluginsView is LoadState.Idle) loadPlugins()
                 if (snapshot.backupsView is LoadState.Idle) loadBackups()
                 if (snapshot.securityView is LoadState.Idle) loadSecurity()
+                if (snapshot.libraryView is LoadState.Idle) loadLibrary()
             }
         }
     }

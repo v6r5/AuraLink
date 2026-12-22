@@ -80,6 +80,7 @@ import dev.auralink.data.FeatureCatalog
 import dev.auralink.data.FeatureItem
 import dev.auralink.data.FileListPage
 import dev.auralink.data.FileContent
+import dev.auralink.data.LibraryItem
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -200,7 +201,8 @@ fun HomeScreen(
     onSetFeaturePreset: (FeaturePreset) -> Unit = {},
     onToggleFeature: (String, Boolean) -> Unit = { _, _ -> },
     onLoadFiles: (String, String) -> Unit = { _, _ -> },
-    onLoadFileContent: (String, String) -> Unit = { _, _ -> }
+    onLoadFileContent: (String, String) -> Unit = { _, _ -> },
+    onRefreshLibrary: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -363,7 +365,8 @@ fun HomeScreen(
                 onSetFeaturePreset = onSetFeaturePreset,
                 onToggleFeature = onToggleFeature,
                 onLoadFiles = onLoadFiles,
-                onLoadFileContent = onLoadFileContent
+                onLoadFileContent = onLoadFileContent,
+                onRefreshLibrary = onRefreshLibrary
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -447,7 +450,8 @@ private fun ConnectedContent(
     onSetFeaturePreset: (FeaturePreset) -> Unit,
     onToggleFeature: (String, Boolean) -> Unit,
     onLoadFiles: (String, String) -> Unit,
-    onLoadFileContent: (String, String) -> Unit
+    onLoadFileContent: (String, String) -> Unit,
+    onRefreshLibrary: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -607,6 +611,8 @@ private fun ConnectedContent(
                     fileContent = state.fileContent,
                     onLoadFiles = onLoadFiles,
                     onLoadFileContent = onLoadFileContent,
+                    libraryView = state.libraryView,
+                    onRefreshLibrary = onRefreshLibrary,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1712,6 +1718,8 @@ private fun MineTab(
     fileContent: LoadState<FileContent?>,
     onLoadFiles: (String, String) -> Unit,
     onLoadFileContent: (String, String) -> Unit,
+    libraryView: LoadState<List<LibraryItem>>,
+    onRefreshLibrary: () -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     diagnosticsExportMessage: String?,
@@ -1824,6 +1832,10 @@ private fun MineTab(
             } else {
                 Text("无待发送操作", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+
+        SectionCard("资料库（只读）") {
+            ReadOnlyRows("资料库", libraryView, onRefreshLibrary, label = { li -> (li.title ?: li.id) + (li.type?.let { " · " + it } ?: "") })
         }
 
         if ("security" in featVisible) SectionCard("安全（只读）") {

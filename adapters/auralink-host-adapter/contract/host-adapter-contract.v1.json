@@ -1,8 +1,8 @@
 {
   "contract": "host-adapter",
-  "version": "1.0",
+  "version": "1.1",
   "status": "frozen",
-  "frozenAt": "2026-12-21",
+  "frozenAt": "2026-12-22",
   "decisionRefs": [
     "D1",
     "D2",
@@ -345,6 +345,26 @@
           "alwaysUnavailable": true
         }
       }
+    },
+    "chats": {
+      "label": "对话列表",
+      "writable": false
+    },
+    "notifications": {
+      "label": "通知列表",
+      "writable": false
+    },
+    "knowledge": {
+      "label": "知识库",
+      "writable": false
+    },
+    "feedback": {
+      "label": "反馈/工单",
+      "writable": true
+    },
+    "diagnostics": {
+      "label": "诊断导出",
+      "writable": true
     }
   },
   "endpoints": [
@@ -3647,6 +3667,567 @@
         "events 子能力不可用：503；不周期轮询，保留刷新入口",
         "断档：data.gap=true，APP 全量重取项目与步骤，不当作无事件"
       ]
+    },
+    {
+      "id": "chats-list",
+      "group": "chat",
+      "method": "GET",
+      "path": "/chats",
+      "system": false,
+      "capability": "chats",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "无",
+      "success": "200，data{items:[Chat]}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "notifications-list",
+      "group": "notifications",
+      "method": "GET",
+      "path": "/notifications",
+      "system": false,
+      "capability": "notifications",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "无",
+      "success": "200，data{items:[Notification]}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "knowledge-bases-list",
+      "group": "knowledge",
+      "method": "GET",
+      "path": "/knowledge-bases",
+      "system": false,
+      "capability": "knowledge",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "无",
+      "success": "200，data{items:[KnowledgeBase]}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "knowledge-base-detail",
+      "group": "knowledge",
+      "method": "GET",
+      "path": "/knowledge-bases/{id}",
+      "system": false,
+      "capability": "knowledge",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "path:id",
+      "success": "200，data{KnowledgeBaseDetail}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "feedback-tickets-list",
+      "group": "feedback",
+      "method": "GET",
+      "path": "/feedback/tickets",
+      "system": false,
+      "capability": "feedback",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "无",
+      "success": "200，data{items:[Ticket]}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "feedback-ticket-detail",
+      "group": "feedback",
+      "method": "GET",
+      "path": "/feedback/tickets/{id}",
+      "system": false,
+      "capability": "feedback",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "path:id",
+      "success": "200，data{TicketDetail}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "feedback-ticket-create",
+      "group": "feedback",
+      "method": "POST",
+      "path": "/feedback/tickets",
+      "system": false,
+      "capability": "feedback",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": false,
+      "request": "body{type,title,description?,severity?,steps?}",
+      "success": "201，data{id,status?}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "feedback-ticket-comment",
+      "group": "feedback",
+      "method": "POST",
+      "path": "/feedback/tickets/{id}/comments",
+      "system": false,
+      "capability": "feedback",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": false,
+      "request": "path:id; body{text}",
+      "success": "201，data{commentId}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "feedback-attachment-upload",
+      "group": "feedback",
+      "method": "POST",
+      "path": "/feedback/attachments",
+      "system": false,
+      "capability": "feedback",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": false,
+      "request": "body{ticketId,fileName,size,sha256}",
+      "success": "201，data{attachmentId}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
+    },
+    {
+      "id": "diagnostics-export",
+      "group": "diagnostics",
+      "method": "POST",
+      "path": "/diagnostics/export",
+      "system": false,
+      "capability": "diagnostics",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": false,
+      "request": "body{scope}",
+      "success": "201，data{exportId,status?}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        }
+      ],
+      "degradation": [
+        "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
+        "整体 unavailable，无部分降级"
+      ]
     }
-  ]
+  ],
+  "additiveNotesV11": "v1.1 只增：新增 10 端点 + chats/notifications/knowledge/feedback/diagnostics 能力键；/meta 追加 files.roots。不改既有 47 端点与字段语义。"
 }

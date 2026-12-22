@@ -323,6 +323,15 @@ data class NotificationItem(
     val createdAt: String? = null
 )
 
+// ---------- v0.27 资料库只读（契约已有 /library/items） ----------
+
+data class LibraryItem(
+    val id: String,
+    val title: String? = null,
+    val type: String? = null,
+    val size: Long? = null
+)
+
 // ---------- v0.22 安全只读（adapter-first） ----------
 
 data class SecurityItem(
@@ -601,6 +610,10 @@ class HostApi(
     /** v0.18 通知列表只读（能力 notifications；适配层先行）。 */
     fun fetchNotifications(): ApiResult<List<NotificationItem>> =
         get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
+
+    /** v0.27 资料库列表只读（能力 library；契约已有端点）。 */
+    fun fetchLibraryItems(): ApiResult<List<LibraryItem>> =
+        get("$baseUrl$ADAPTER_PREFIX/library/items") { data, _ -> parseLibraryItems(data) }
 
     /** v0.22 安全总览只读（能力 security；适配层先行）。 */
     fun fetchSecuritySummary(): ApiResult<List<SecurityItem>> =
@@ -1463,6 +1476,20 @@ internal fun parseSecurityItems(data: JSONObject): List<SecurityItem> {
             title = obj.optString("title", "").takeIf { it.isNotBlank() },
             status = obj.optString("status", "").takeIf { it.isNotBlank() },
             severity = obj.optString("severity", "").takeIf { it.isNotBlank() }
+        )
+    }
+}
+
+internal fun parseLibraryItems(data: JSONObject): List<LibraryItem> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "itemId", "name")
+        if (id.isBlank()) return@mapNotNull null
+        LibraryItem(
+            id = id,
+            title = obj.optString("title", "").takeIf { it.isNotBlank() } ?: obj.optString("name", "").takeIf { it.isNotBlank() },
+            type = obj.optString("type", "").takeIf { it.isNotBlank() } ?: obj.optString("kind", "").takeIf { it.isNotBlank() },
+            size = if (obj.has("size") && !obj.isNull("size")) obj.optLong("size") else null
         )
     }
 }

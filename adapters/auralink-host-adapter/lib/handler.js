@@ -223,6 +223,8 @@ export function createAdapterHandler(options = {}) {
     const backupProvider = pickReadonlyProvider(services.backupProvider);
     // v0.22：安全只读（适配层先行）
     const securityProvider = pickReadonlyProvider(services.securityProvider);
+    // v0.27：资料库只读（契约已有 /library/items，直接连线）
+    const libraryProvider = pickReadonlyProvider(services.libraryProvider);
     // v0.24：详情只读（项目 / 智能体）与知识库文档列表（适配层先行）
     const projectProvider = pickReadonlyProvider(services.projectProvider);
     const agentProvider = pickReadonlyProvider(services.agentProvider);
@@ -282,6 +284,7 @@ export function createAdapterHandler(options = {}) {
         ,['plugins', pluginsProvider]
         ,['backup', backupProvider]
         ,['security', securityProvider]
+        ,['library', libraryProvider]
     ]) {
         if (provider) {
             supported.add(key);
@@ -1695,6 +1698,28 @@ export function createAdapterHandler(options = {}) {
         return items.length > 0 ? { items } : null;
     };
 
+    const normalizeLibraryItems = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const id = firstNonEmptyString(item.id, item.itemId, item.name);
+            if (id === undefined) continue;
+            const one = { id };
+            const title = nonEmptyString(item.title) || nonEmptyString(item.name);
+            if (title !== undefined) one.title = title;
+            const type = nonEmptyString(item.type) || nonEmptyString(item.kind);
+            if (type !== undefined) one.type = type;
+            if (typeof item.size === 'number' && Number.isFinite(item.size)) one.size = item.size;
+            items.push(one);
+        }
+        const out = { items };
+        const next = nonEmptyString(raw.nextCursor);
+        if (next !== undefined) out.nextCursor = next;
+        return items.length > 0 ? out : null;
+    };
+
     const readonlyRoutes = [
         {
             path: '/memory',
@@ -1807,6 +1832,13 @@ export function createAdapterHandler(options = {}) {
             label: '安全',
             provider: securityProvider,
             normalize: normalizeSecurityItems
+        },
+        {
+            path: '/library/items',
+            key: 'library',
+            label: '资料库',
+            provider: libraryProvider,
+            normalize: normalizeLibraryItems
         }
     ];
 
