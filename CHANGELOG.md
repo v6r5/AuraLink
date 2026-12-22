@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 增量5（契约 v1.2 通知设置/记忆写 + v1.3 壳→环境→三选一，2026-12-23）
+- **契约 v1.2**：只增 7 端点（`/notification-settings` GET/PUT、`/memories/{id}` PUT、`/memories/{id}/merge`、`/memories/import`、`/memory-policies` GET/PUT）+ 2 能力键（`notification-settings`、`memory-write`）；端点 57→64、能力 27→29；测试断言同步；补 degradation。`cfa09c8`
+- **v1.2 通知设置全链**：adapter provider/handler（幂等键、expectedVersion、409）+ HostApi DTO/fetch/save/PUT 助手 + VM 状态机 + 「通知设置」卡。`2e3764d`
+- **v1.2 记忆写（部分）**：adapter `PUT /memories/{id}` + 能力键、HostApi `MemoryWriteResult`/`updateMemory`、`MemoryItem.version`、VM `updateMemory`；**UI 入口待办**；merge/import/policies 未实现。`9c586cf`
+- **v1.3 壳→环境→三选一**：`ParkRelease.environment` 可选阶段（别名回退、缺省 null 不伪造）、`ParkBootstrapStage.of`、`ParkRootChoice`（默认立即使用）+ 单测；`ParkInstaller.downloadEnvironment`（白名单/空间预检/可选 sha256）；壳装完自动下载环境，缺 environment 显式降级；`ParkInline` 流程分段 + 三选一互斥单选。`1825c66` `c0d0d6c`
+- 验证（2026-12-22T23:06Z）：适配层 99/99、契约 39/39、后端 66/66、JVM 209/209、`:app:assembleDebug` BUILD SUCCESSFUL
+- 未做：记忆写 UI 入口、merge/import/policies 实现；环境包仅下载校验未解包落位；真机端到端未验
+
+## [Unreleased]
+
 ### 增量4（文件域只读闭环 + 五版主题，2026-12-23）
 - **v0.25 文件域 FILE-001/002 只读闭环**（契约已有 `/files/list|content|raw`，未改契约）：
   - 适配层 `GET /files/content`（root 白名单、无 read→503 NO_PROVIDER、404、归一化含 size）。`9034ece`
