@@ -69,6 +69,9 @@ import dev.auralink.data.FeedbackTicket
 import dev.auralink.data.NotificationItem
 import dev.auralink.data.KnowledgeBase
 import dev.auralink.data.KnowledgeBaseDetail
+import dev.auralink.data.KnowledgeDocument
+import dev.auralink.data.ProjectDetail
+import dev.auralink.data.AgentDetail
 import dev.auralink.data.PluginInfo
 import dev.auralink.data.BackupInfo
 import dev.auralink.data.SecurityItem
@@ -186,6 +189,9 @@ fun HomeScreen(
     onAddComment: (String, String) -> Unit = { _, _ -> },
     onRefreshKnowledge: () -> Unit = {},
     onOpenKnowledgeDetail: (String) -> Unit = {},
+    onOpenKnowledgeDocs: (String) -> Unit = {},
+    onOpenProjectDetail: (String) -> Unit = {},
+    onOpenAgentDetail: (String) -> Unit = {},
     onRefreshPlugins: () -> Unit = {},
     onRefreshBackups: () -> Unit = {},
     onRefreshSecurity: () -> Unit = {},
@@ -344,6 +350,9 @@ fun HomeScreen(
                 onAddComment = onAddComment,
                 onRefreshKnowledge = onRefreshKnowledge,
                 onOpenKnowledgeDetail = onOpenKnowledgeDetail,
+                onOpenKnowledgeDocs = onOpenKnowledgeDocs,
+                onOpenProjectDetail = onOpenProjectDetail,
+                onOpenAgentDetail = onOpenAgentDetail,
                 onRefreshPlugins = onRefreshPlugins,
                 onRefreshBackups = onRefreshBackups,
                 onRefreshSecurity = onRefreshSecurity,
@@ -423,6 +432,9 @@ private fun ConnectedContent(
     onAddComment: (String, String) -> Unit,
     onRefreshKnowledge: () -> Unit,
     onOpenKnowledgeDetail: (String) -> Unit,
+    onOpenKnowledgeDocs: (String) -> Unit,
+    onOpenProjectDetail: (String) -> Unit,
+    onOpenAgentDetail: (String) -> Unit,
     onRefreshPlugins: () -> Unit,
     onRefreshBackups: () -> Unit,
     onRefreshSecurity: () -> Unit,
@@ -565,8 +577,14 @@ private fun ConnectedContent(
                     onAddComment = onAddComment,
                     knowledgeView = state.knowledgeView,
                     kbDetail = state.kbDetail,
+                    kbDocsView = state.kbDocsView,
                     onRefreshKnowledge = onRefreshKnowledge,
                     onOpenKnowledgeDetail = onOpenKnowledgeDetail,
+                    onOpenKnowledgeDocs = onOpenKnowledgeDocs,
+                    projectDetail = state.projectDetail,
+                    agentDetail = state.agentDetail,
+                    onOpenProjectDetail = onOpenProjectDetail,
+                    onOpenAgentDetail = onOpenAgentDetail,
                     pluginsView = state.pluginsView,
                     onRefreshPlugins = onRefreshPlugins,
                     backupsView = state.backupsView,
@@ -1649,8 +1667,12 @@ private fun MineTab(
     onParkRefresh: () -> Unit,
     agentsView: LoadState<List<AgentInfo>>,
     projectsView: LoadState<List<ProjectInfo>>,
+    projectDetail: LoadState<ProjectDetail?>,
+    agentDetail: LoadState<AgentDetail?>,
     onRefreshAgents: () -> Unit,
     onRefreshProjects: () -> Unit,
+    onOpenProjectDetail: (String) -> Unit,
+    onOpenAgentDetail: (String) -> Unit,
     maintenanceView: LoadState<MaintenanceInfo>,
     feedbackView: LoadState<List<FeedbackTicket>>,
     onRefreshFeedback: () -> Unit,
@@ -1660,8 +1682,10 @@ private fun MineTab(
     onAddComment: (String, String) -> Unit,
     knowledgeView: LoadState<List<KnowledgeBase>>,
     kbDetail: LoadState<KnowledgeBaseDetail?>,
+    kbDocsView: LoadState<List<KnowledgeDocument>>,
     onRefreshKnowledge: () -> Unit,
     onOpenKnowledgeDetail: (String) -> Unit,
+    onOpenKnowledgeDocs: (String) -> Unit,
     pluginsView: LoadState<List<PluginInfo>>,
     onRefreshPlugins: () -> Unit,
     backupsView: LoadState<List<BackupInfo>>,
@@ -1805,7 +1829,9 @@ private fun MineTab(
         }
 
         if ("knowledge" in featVisible) SectionCard("知识库（只读）") {
-            var kbDetailOpen by remember { mutableStateOf(false) }
+            var kbDetailId by remember { mutableStateOf<String?>(null) }
+            // kbDocsView 是单一共享字段；记录已加载的 KB，避免换 KB 时把上一份文档错挂到新标题下。
+            var kbDocsFor by remember { mutableStateOf<String?>(null) }
             (knowledgeView as? LoadState.Ready)?.value?.let { list ->
                 if (list.isNotEmpty()) {
                     val docs = list.sumOf { it.documents ?: 0 }
@@ -1815,22 +1841,41 @@ private fun MineTab(
             }
             ReadOnlyRows("知识库", knowledgeView, onRefreshKnowledge, label = { k ->
                 (k.name ?: k.id) + (k.documents?.let { " · 文档 " + it } ?: "")
-            }, onItemClick = { k -> onOpenKnowledgeDetail(k.id); kbDetailOpen = true })
-            if (kbDetailOpen) {
+            }, onItemClick = { k -> onOpenKnowledgeDetail(k.id); kbDetailId = k.id })
+            if (kbDetailId != null) {
                 AlertDialog(
-                    onDismissRequest = { kbDetailOpen = false },
-                    confirmButton = { TextButton(onClick = { kbDetailOpen = false }) { Text("关闭") } },
+                    onDismissRequest = { kbDetailId = null },
+                    confirmButton = { TextButton(onClick = { kbDetailId = null }) { Text("关闭") } },
                     title = { Text("知识库详情") },
                     text = {
-                        when (kbDetail) {
-                            LoadState.Idle, LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            is LoadState.Failed -> Text(kbDetail.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                            is LoadState.Ready -> {
-                                val d = kbDetail.value
-                                if (d == null) Text("未找到", style = MaterialTheme.typography.bodySmall) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("名称：" + (d.name ?: d.id), style = MaterialTheme.typography.bodyMedium)
-                                    Text("描述：" + (d.description ?: "—"), style = MaterialTheme.typography.bodySmall)
-                                    Text("文档：" + (d.documents?.toString() ?: "—") + " · 切片：" + (d.chunks?.toString() ?: "—"), style = MaterialTheme.typography.bodySmall)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            when (kbDetail) {
+                                LoadState.Idle, LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                is LoadState.Failed -> Text(kbDetail.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                is LoadState.Ready -> {
+                                    val d = kbDetail.value
+                                    if (d == null) Text("未找到", style = MaterialTheme.typography.bodySmall) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("名称：" + (d.name ?: d.id), style = MaterialTheme.typography.bodyMedium)
+                                        Text("描述：" + (d.description ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                        Text("文档：" + (d.documents?.toString() ?: "—") + " · 切片：" + (d.chunks?.toString() ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Button(onClick = { kbDetailId?.let { id -> kbDocsFor = id; onOpenKnowledgeDocs(id) } }, modifier = Modifier.fillMaxWidth()) { Text("加载文档") }
+                            if (kbDocsFor != kbDetailId) {
+                                Text("点「加载文档」获取文档列表", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else when (kbDocsView) {
+                                LoadState.Idle -> Text("点「加载文档」获取文档列表", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                is LoadState.Failed -> Text(kbDocsView.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                is LoadState.Ready -> {
+                                    val docs = kbDocsView.value
+                                    if (docs.isEmpty()) Text("无文档", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        docs.forEach { doc ->
+                                            Text("· " + (doc.name ?: doc.id) + (doc.size?.let { " · " + it } ?: "") + (doc.status?.let { " · " + it } ?: ""), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2019,13 +2064,58 @@ private fun MineTab(
         }
 
         if ("agents_projects" in featVisible) SectionCard("智能体 / 项目（只读）") {
+            var agentDetailId by remember { mutableStateOf<String?>(null) }
+            var projectDetailId by remember { mutableStateOf<String?>(null) }
             ReadOnlyRows("智能体", agentsView, onRefreshAgents, label = { agent ->
                 (agent.name ?: agent.id) + (agent.status?.let { " · $it" } ?: "")
-            })
+            }, onItemClick = { a -> onOpenAgentDetail(a.id); agentDetailId = a.id })
             Spacer(Modifier.height(10.dp))
             ReadOnlyRows("项目", projectsView, onRefreshProjects, label = { project ->
                 (project.name ?: project.id) + (project.status?.let { " · $it" } ?: "")
-            })
+            }, onItemClick = { p -> onOpenProjectDetail(p.id); projectDetailId = p.id })
+            agentDetailId?.let {
+                AlertDialog(
+                    onDismissRequest = { agentDetailId = null },
+                    confirmButton = { TextButton(onClick = { agentDetailId = null }) { Text("关闭") } },
+                    title = { Text("智能体详情") },
+                    text = {
+                        when (agentDetail) {
+                            LoadState.Idle, LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            is LoadState.Failed -> Text(agentDetail.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            is LoadState.Ready -> {
+                                val d = agentDetail.value
+                                if (d == null) Text("未找到", style = MaterialTheme.typography.bodySmall) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("名称：" + (d.name ?: d.id), style = MaterialTheme.typography.bodyMedium)
+                                    Text("状态：" + (d.status ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                    Text("模型：" + (d.model ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                    Text("当前任务：" + (d.currentTaskId ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+            projectDetailId?.let {
+                AlertDialog(
+                    onDismissRequest = { projectDetailId = null },
+                    confirmButton = { TextButton(onClick = { projectDetailId = null }) { Text("关闭") } },
+                    title = { Text("项目详情") },
+                    text = {
+                        when (projectDetail) {
+                            LoadState.Idle, LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            is LoadState.Failed -> Text(projectDetail.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            is LoadState.Ready -> {
+                                val d = projectDetail.value
+                                if (d == null) Text("未找到", style = MaterialTheme.typography.bodySmall) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("名称：" + (d.name ?: d.id), style = MaterialTheme.typography.bodyMedium)
+                                    Text("状态：" + (d.status ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                    Text("描述：" + (d.description ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
         }
 
         if ("maintenance" in featVisible) SectionCard("服务状态（只读）") {
