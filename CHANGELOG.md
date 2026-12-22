@@ -26,6 +26,7 @@
 - 后端测试 39 → **66**（queue 6、breaker 3、ratelimit 2、alerts 3、memory 1、pipeline 7、github +3、server +2）；`docs/SPEC-backend-M2.md`、`docs/acceptance-backend-M2.md`
 
 ### Docs
+- `docs/UI-REDESIGN-SHELL.md` 追加 §20「开发与运行」、§21「安全与权限」（不改写既有章节）：开发环境/启动构建/模型源接口接线（标示契约 minor 或后端独立接口）、版本与灰度、排障与 profile 备份回滚、观测与审计入口；凭据掩码、权限分级、写操作与清空上下文确认、幂等+expectedVersion、traceId 审计入哈希链、三类用量口径与降级原因码
 - 新增 `docs/UI-REDESIGN-SHELL.md`：工具优先前端设计（底部三核心 + 左右侧栏 + 路由表 + 扩展机制）；补充宠物域（小屋/世界/记忆/生活/表达/设置 + 渠道接入 + 多模态看图/看视频/生图/说话），并在 `docs/ROADMAP-overall.md` 增补 v0.11b–v0.11d 排期
 - README 版本状态对齐 v0.6.1：前端承载由「三模式」更正为「双模式（原生 / DSH 原生 Web）」，移除已下线的独立 SPA 描述，补齐 v0.4–v0.6 能力清单
 - `docs/STATUS.md` 补 2026-12-22 复验证据（构建 20s；JVM 27/27、契约 21/21、适配层 26/26；镜像 122 文件哈希一致）与 GitHub 远端修正记录（`v6r5/AuraLink`）

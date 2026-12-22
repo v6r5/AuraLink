@@ -17,12 +17,16 @@ import dev.auralink.data.HealthProbe
 import dev.auralink.data.HostProfile
 import dev.auralink.data.HostStore
 import dev.auralink.data.HostUrl
+import dev.auralink.data.SidebarPrefs
 import dev.auralink.data.UiPrefs
 import dev.auralink.data.InboxPage
 import dev.auralink.data.TaskDetail
 import dev.auralink.data.TaskPage
 import dev.auralink.data.displayMessage
 import dev.auralink.data.encodePathSegment
+import dev.auralink.ui.shell.CoreTab
+import dev.auralink.ui.shell.NavState
+import dev.auralink.ui.shell.Route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -71,7 +75,9 @@ data class UiState(
     val tokenInput: String = "",
     val connection: Connection = Connection.Idle,
     val formError: String? = null,
-    val tab: Int = 0,
+    /** 壳路由与返回栈（v0.10.1）：tab / selectedTaskId / auditOpen 均由路由派生。 */
+    val nav: NavState = NavState(),
+    val sidebars: SidebarPrefs = SidebarPrefs(),
     val inbox: LoadState<InboxPage> = LoadState.Idle,
     /** 审批队列（v0.8）：仅当 approvals 能力 ready 时才请求；不可用时显示原因码。 */
     val approvals: LoadState<ApprovalPage> = LoadState.Idle,
@@ -79,7 +85,6 @@ data class UiState(
     val tasks: LoadState<TaskPage> = LoadState.Idle,
     val loadingMoreTasks: Boolean = false,
     val loadMoreError: String? = null,
-    val selectedTaskId: String? = null,
     val taskDetail: LoadState<TaskDetail> = LoadState.Idle,
     val dispatch: DispatchUi = DispatchUi(),
     val write: WriteUi = WriteUi(),
@@ -94,14 +99,24 @@ data class UiState(
     /** token 安全存储降级（Keystore 不可用，仅内存保存，重启需重输）时置位。 */
     val tokenVaultDegraded: Boolean = false,
     /** 本地审计查看页（v0.9）：只读投影，支持类型/时间筛选与文本导出。 */
-    val auditOpen: Boolean = false,
     val audit: LoadState<List<AuditEntry>> = LoadState.Idle,
     /** PR Agent 后端 /health 分项展示（v0.9）。 */
     val backendUrl: String = "http://127.0.0.1:8787",
     val backendHealth: LoadState<BackendHealth> = LoadState.Idle,
     /** /events 增量游标与最近活动（只读投影）。 */
     val events: EventFeed = EventFeed()
-)
+) {
+    val route: Route get() = nav.route
+
+    /** 兼容旧字段：当前路由归属的核心 Tab 下标（0/1/2）。 */
+    val tab: Int get() = route.coreTab.index
+
+    /** 兼容旧字段：任务详情路由中的 taskId。 */
+    val selectedTaskId: String? get() = (route as? Route.TaskDetail)?.taskId
+
+    /** 兼容旧字段：是否在本地审计页。 */
+    val auditOpen: Boolean get() = route is Route.Audit
+}
 
 data class ChatUi(
     val text: String = "",
@@ -171,6 +186,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 tokenInput = saved.token,
                 connection = Connection.Connecting,
                 hosts = savedHosts,
+                sidebars = uiPrefs.sidebars(),
                 frontMode = uiPrefs.frontMode(),
                 backendUrl = uiPrefs.backendUrl(),
                 tokenVaultDegraded = store.tokenStorageDegraded
@@ -180,6 +196,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             _state.update {
                 it.copy(
                     hosts = savedHosts,
+                    sidebars = uiPrefs.sidebars(),
                     frontMode = uiPrefs.frontMode(),
                     backendUrl = uiPrefs.backendUrl(),
                     tokenVaultDegraded = store.tokenStorageDegraded,
@@ -290,26 +307,105 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectTab(index: Int) {
+        val tab = CoreTab.fromIndex(index)
         _state.update {
             it.copy(
-                tab = index,
-                auditOpen = false,
-                selectedTaskId = null,
-                taskDetail = LoadState.Idle
+                nav = it.nav.selectTab(tab),
+                taskDetail = LoadState.Idle,
+                chat = ChatUi()
             )
         }
         ensureTabLoaded()
     }
 
+    // ---------- v0.10.1 工具优先壳：路由导航与侧栏偏好 ----------
+
+    /**
+     * 壳内导航入口（侧栏筛选/工具入口/扩展入口共用）。
+     * 核心根路由与筛选（/inbox?filter=、/tasks?status=）清栈切换；其余页压栈，返回键/返回按钮可回退。
+     */
+    fun openRoute(route: Route) {
+        when (route) {
+            is Route.Inbox, is Route.Tasks -> {
+                _state.update {
+                    if (it.route == route) it else it.copy(
+                        nav = it.nav.goCore(route),
+                        taskDetail = LoadState.Idle,
+                        chat = ChatUi()
+                    )
+                }
+                ensureTabLoaded()
+            }
+
+            Route.Me -> {
+                _state.update {
+                    if (it.route == route) it else it.copy(
+                        nav = it.nav.goCore(route),
+                        taskDetail = LoadState.Idle,
+                        chat = ChatUi()
+                    )
+                }
+            }
+
+            is Route.TaskDetail -> openTask(route.taskId)
+            Route.Audit -> openAudit()
+            Route.BackendHealth -> openBackendHealth()
+            is Route.Extension, is Route.NotFound -> _state.update {
+                if (it.route == route) it else it.copy(nav = it.nav.go(route))
+            }
+        }
+    }
+
+    /** 返回上一页（系统返回键 / 顶栏返回）；已在核心根页时不动。 */
+    fun navigateBack() {
+        val snapshot = _state.value
+        val next = snapshot.nav.back()
+        if (next == snapshot.nav) return
+        val leavingDetail = snapshot.route is Route.TaskDetail && next.route !is Route.TaskDetail
+        if (leavingDetail) detailJob?.cancel()
+        _state.update {
+            it.copy(
+                nav = next,
+                taskDetail = if (leavingDetail) LoadState.Idle else it.taskDetail,
+                chat = if (leavingDetail) ChatUi() else it.chat
+            )
+        }
+        ensureTabLoaded()
+    }
+
+    fun toggleLeftSidebar() {
+        val collapsed = !_state.value.sidebars.leftCollapsed
+        uiPrefs.setLeftCollapsed(collapsed)
+        _state.update { it.copy(sidebars = it.sidebars.copy(leftCollapsed = collapsed)) }
+    }
+
+    fun toggleRightSidebar() {
+        val collapsed = !_state.value.sidebars.rightCollapsed
+        uiPrefs.setRightCollapsed(collapsed)
+        _state.update { it.copy(sidebars = it.sidebars.copy(rightCollapsed = collapsed)) }
+    }
+
     // ---------- v0.9 本地审计查看（只读） ----------
 
     fun openAudit() {
-        _state.update { it.copy(auditOpen = true) }
+        _state.update {
+            if (it.route == Route.Audit) it else it.copy(nav = it.nav.go(Route.Audit))
+        }
         loadAudit()
     }
 
     fun closeAudit() {
-        _state.update { it.copy(auditOpen = false) }
+        navigateBack()
+    }
+
+    fun openBackendHealth() {
+        _state.update {
+            if (it.route == Route.BackendHealth) it else it.copy(nav = it.nav.go(Route.BackendHealth))
+        }
+    }
+
+    fun closeBackendHealth() {
+        navigateBack()
     }
 
     fun loadAudit() {
@@ -577,7 +673,11 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         val snapshot = _state.value
         val connection = snapshot.connection as? Connection.Connected ?: return
         _state.update {
-            it.copy(selectedTaskId = taskId, taskDetail = LoadState.Loading, chat = ChatUi())
+            it.copy(
+                nav = it.nav.go(Route.TaskDetail(taskId)),
+                taskDetail = LoadState.Loading,
+                chat = ChatUi()
+            )
         }
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -594,7 +694,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun closeTask() {
         detailJob?.cancel()
-        _state.update { it.copy(selectedTaskId = null, taskDetail = LoadState.Idle, chat = ChatUi()) }
+        _state.update { it.copy(nav = it.nav.back(), taskDetail = LoadState.Idle, chat = ChatUi()) }
     }
 
     // ---------- v0.3 写路径 ----------
@@ -1088,14 +1188,14 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             inbox = LoadState.Idle,
                             approvals = LoadState.Idle,
                             approvalUi = ApprovalUi(),
-                            auditOpen = false,
                             audit = LoadState.Idle,
                             tokenVaultDegraded = store.tokenStorageDegraded,
                             tasks = LoadState.Idle,
                             loadingMoreTasks = false,
                             loadMoreError = null,
-                            selectedTaskId = null,
                             taskDetail = LoadState.Idle,
+                            chat = ChatUi(),
+                            nav = NavState(route = it.nav.route.coreTab.rootRoute),
                             events = EventFeed(),
                             hosts = store.hosts()
                         )

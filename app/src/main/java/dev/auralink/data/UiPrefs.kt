@@ -15,6 +15,12 @@ enum class FrontMode(val key: String, val label: String) {
     HOST_WEB("hostweb", "DSH 原生 Web")
 }
 
+/** 宽屏左右侧栏的折叠偏好（v0.10.1 双侧栏壳）；仅界面偏好，不存业务数据。 */
+data class SidebarPrefs(
+    val leftCollapsed: Boolean = false,
+    val rightCollapsed: Boolean = false
+)
+
 /** 仅 UI 偏好（不存业务数据）：前端承载模式。 */
 class UiPrefs(context: Context) {
     private val prefs = context.applicationContext
@@ -35,9 +41,24 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_BACKEND_URL, url.trim()).apply()
     }
 
+    fun sidebars(): SidebarPrefs = SidebarPrefs(
+        leftCollapsed = prefs.getBoolean(KEY_LEFT_COLLAPSED, false),
+        rightCollapsed = prefs.getBoolean(KEY_RIGHT_COLLAPSED, false)
+    )
+
+    fun setLeftCollapsed(collapsed: Boolean) {
+        prefs.edit().putBoolean(KEY_LEFT_COLLAPSED, collapsed).apply()
+    }
+
+    fun setRightCollapsed(collapsed: Boolean) {
+        prefs.edit().putBoolean(KEY_RIGHT_COLLAPSED, collapsed).apply()
+    }
+
     private companion object {
         const val KEY_MODE = "front_mode"
         const val KEY_BACKEND_URL = "backend_health_url"
         const val DEFAULT_BACKEND_URL = "http://127.0.0.1:8787"
+        const val KEY_LEFT_COLLAPSED = "sidebar_left_collapsed"
+        const val KEY_RIGHT_COLLAPSED = "sidebar_right_collapsed"
     }
 }
