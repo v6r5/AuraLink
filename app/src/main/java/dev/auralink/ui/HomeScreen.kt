@@ -67,6 +67,7 @@ import dev.auralink.data.ThemeMode
 import dev.auralink.data.ChatInfo
 import dev.auralink.data.FeedbackTicket
 import dev.auralink.data.NotificationItem
+import dev.auralink.data.KnowledgeBase
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -175,7 +176,8 @@ fun HomeScreen(
     onOpenFeedbackDetail: (String) -> Unit = {},
     onExportDiagnostics: (String) -> Unit = {},
     onRefreshNotifications: () -> Unit = {},
-    onAddComment: (String, String) -> Unit = { _, _ -> }
+    onAddComment: (String, String) -> Unit = { _, _ -> },
+    onRefreshKnowledge: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -326,7 +328,8 @@ fun HomeScreen(
                 onOpenFeedbackDetail = onOpenFeedbackDetail,
                 onExportDiagnostics = onExportDiagnostics,
                 onRefreshNotifications = onRefreshNotifications,
-                onAddComment = onAddComment
+                onAddComment = onAddComment,
+                onRefreshKnowledge = onRefreshKnowledge
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -398,7 +401,8 @@ private fun ConnectedContent(
     onOpenFeedbackDetail: (String) -> Unit,
     onExportDiagnostics: (String) -> Unit,
     onRefreshNotifications: () -> Unit,
-    onAddComment: (String, String) -> Unit
+    onAddComment: (String, String) -> Unit,
+    onRefreshKnowledge: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -534,6 +538,8 @@ private fun ConnectedContent(
                     notificationsView = state.notificationsView,
                     onRefreshNotifications = onRefreshNotifications,
                     onAddComment = onAddComment,
+                    knowledgeView = state.knowledgeView,
+                    onRefreshKnowledge = onRefreshKnowledge,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1615,6 +1621,8 @@ private fun MineTab(
     feedbackMessage: String?,
     onSubmitFeedback: (String, String, String) -> Unit,
     onAddComment: (String, String) -> Unit,
+    knowledgeView: LoadState<List<KnowledgeBase>>,
+    onRefreshKnowledge: () -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     diagnosticsExportMessage: String?,
@@ -1726,6 +1734,12 @@ private fun MineTab(
             } else {
                 Text("无待发送操作", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+
+        SectionCard("知识库（只读）") {
+            ReadOnlyRows("知识库", knowledgeView, onRefreshKnowledge, label = { k ->
+                (k.name ?: k.id) + (k.documents?.let { " · 文档 " + it } ?: "")
+            })
         }
 
         SectionCard("通知（只读）") {

@@ -314,6 +314,16 @@ data class NotificationItem(
     val createdAt: String? = null
 )
 
+// ---------- v0.19 知识库只读（adapter-first） ----------
+
+data class KnowledgeBase(
+    val id: String,
+    val name: String? = null,
+    val documents: Int? = null,
+    val chunks: Int? = null,
+    val updatedAt: String? = null
+)
+
 data class FeedbackDetail(
     val id: String,
     val title: String? = null,
@@ -512,6 +522,10 @@ class HostApi(
     /** v0.18 通知列表只读（能力 notifications；适配层先行）。 */
     fun fetchNotifications(): ApiResult<List<NotificationItem>> =
         get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
+
+    /** v0.19 知识库列表只读（能力 knowledge；适配层先行）。 */
+    fun fetchKnowledgeBases(): ApiResult<List<KnowledgeBase>> =
+        get("$baseUrl$ADAPTER_PREFIX/knowledge-bases") { data, _ -> parseKnowledgeBases(data) }
 
     /** v0.17 FB-009 追加反馈评论（写；需 Idempotency-Key；适配层先行）。 */
     fun postFeedbackComment(ticketId: String, text: String, idempotencyKey: String): ApiResult<CommentResult> =
@@ -1239,6 +1253,21 @@ internal fun parseNotifications(data: JSONObject): List<NotificationItem> {
             body = obj.optString("body", "").takeIf { it.isNotBlank() },
             unread = if (obj.has("unread") && !obj.isNull("unread")) obj.optBoolean("unread") else null,
             createdAt = obj.optString("createdAt", "").takeIf { it.isNotBlank() }
+        )
+    }
+}
+
+internal fun parseKnowledgeBases(data: JSONObject): List<KnowledgeBase> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "kbId")
+        if (id.isBlank()) return@mapNotNull null
+        KnowledgeBase(
+            id = id,
+            name = obj.optString("name", "").takeIf { it.isNotBlank() },
+            documents = if (obj.has("documents") && !obj.isNull("documents")) obj.optInt("documents") else null,
+            chunks = if (obj.has("chunks") && !obj.isNull("chunks")) obj.optInt("chunks") else null,
+            updatedAt = obj.optString("updatedAt", "").takeIf { it.isNotBlank() }
         )
     }
 }
