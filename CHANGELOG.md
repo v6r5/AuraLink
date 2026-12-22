@@ -26,6 +26,7 @@
 - 后端测试 39 → **66**（queue 6、breaker 3、ratelimit 2、alerts 3、memory 1、pipeline 7、github +3、server +2）；`docs/SPEC-backend-M2.md`、`docs/acceptance-backend-M2.md`
 
 ### Docs
+- 新增 `docs/UI-REDESIGN-SHELL.md`：工具优先前端设计（底部三核心 + 左右侧栏 + 路由表 + 扩展机制）；补充宠物域（小屋/世界/记忆/生活/表达/设置 + 渠道接入 + 多模态看图/看视频/生图/说话），并在 `docs/ROADMAP-overall.md` 增补 v0.11b–v0.11d 排期
 - README 版本状态对齐 v0.6.1：前端承载由「三模式」更正为「双模式（原生 / DSH 原生 Web）」，移除已下线的独立 SPA 描述，补齐 v0.4–v0.6 能力清单
 - `docs/STATUS.md` 补 2026-12-22 复验证据（构建 20s；JVM 27/27、契约 21/21、适配层 26/26；镜像 122 文件哈希一致）与 GitHub 远端修正记录（`v6r5/AuraLink`）
 - `docs/STATUS.md` 统一测试计数（JVM 27/27、契约 21/21、适配层 26/26，去掉残留的 23/23、24/24），并按本机实测校准 APK 体积/哈希（10,218,143 B、`d495d4b6…7227`），补 `--rerun-tasks` 全量重建证据（BUILD SUCCESSFUL 40s、41 任务全部 executed）
