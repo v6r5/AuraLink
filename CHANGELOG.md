@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### v0.11.2 模型 / 线路 / 用量只读投影
+- 适配层接线契约既有 4 端点：`GET /providers`（仅名称/状态/类型/说明，**不含密钥**）、`GET /models`、`GET /usage`、`GET`+`PUT `/model-selection`（`scope` 必填；PUT 需 `Idempotency-Key` + `expectedVersion`，幂等重放、`VERSION_CONFLICT`→409、`SCOPE_NOT_DECLARED`/`LEVEL_NOT_ALLOWED`→400、`GLOBAL_SCOPE_FORBIDDEN`→403）
+- 新增 provider 注入：`providersProvider`/`modelsProvider`/`usageProvider`（需 `get()`）与 `modelSelectionProvider`（需 `get()`+`put()`）；注入才 ready，否则 `NO_PROVIDER` 降级
+- 归一化只留契约字段：无 `name` 的线路、无 `id` 的模型丢弃；`usage` 全空判非法（不当成「用了 0」）
+- App：`HostApi` 增 `fetchProviders/fetchModels/fetchModelSelection/fetchUsage` + 4 个纯函数 parser；「我的」增「模型与用量」只读卡片（Tab 懒加载、能力门禁、任一端点失败整体失败）
+- 测试：适配层 +6 条（现 **41/41**）、JVM +5 条（现 **153/153**）；契约 24/24、清单 15/15、后端 66/66
+- 文档：新增 `docs/SPEC-v0.11.2.md`、`docs/acceptance-v0.11.2.md`
+
 ### v0.12 派活「目标书」（目标七问）
 - 新增 `DispatchBrief`（`data/DispatchBrief.kt`，纯逻辑）：七字段 `BriefFields` + 单一定义的字段规格 `SPECS`（标签/提示/必填/单字段上限）、`compose`（固定段落顺序、只拼非空段、列表项去项目符号）、`issues`（必填与 2000 字上限，阻塞提交）、`suggestions`（不阻塞弱提示）、`title`（目的首行 ≤48，退化到完成态）、`withField`（按字段上限截断）
 - 派活支持两种方式：`DispatchMode.PLAIN`（v0.3 直接写目标）/ `STRUCTURED`（结构化目标书）；切换不丢已填内容，切到结构化时用 `compose` 重算 `goal`

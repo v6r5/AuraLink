@@ -108,6 +108,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [docs/SPEC-v0.10.1.md](docs/SPEC-v0.10.1.md) / [docs/acceptance-v0.10.1.md](docs/acceptance-v0.10.1.md) —— 工具优先壳（双侧栏 / 路由 / 扩展注册，UI-REDESIGN Phase 1–4）
 - [docs/SPEC-v0.11.md](docs/SPEC-v0.11.md) / [docs/acceptance-v0.11.md](docs/acceptance-v0.11.md) —— 记忆只读投影 + 宠物域 P0（小屋 / 表达 / 设置）
 - [docs/SPEC-v0.11.1.md](docs/SPEC-v0.11.1.md) / [docs/acceptance-v0.11.1.md](docs/acceptance-v0.11.1.md) —— 多线路候选（一主机多地址 + 探测择优）
+- [docs/SPEC-v0.11.2.md](docs/SPEC-v0.11.2.md) / [docs/acceptance-v0.11.2.md](docs/acceptance-v0.11.2.md) —— 模型 / 线路 / 用量只读投影
 - [docs/SPEC-v0.12.md](docs/SPEC-v0.12.md) —— 派活「目标书」（目标七问；规格为补写，实现见 `DispatchBrief.kt`）
 - [docs/UI-REDESIGN-SHELL.md](docs/UI-REDESIGN-SHELL.md) —— 工具优先前端设计（底部三核心 + 左右侧栏 + 路由/扩展机制，仅设计文档）
 - [docs/SPEC-adapter-v0.3.md](docs/SPEC-adapter-v0.3.md) —— 适配层写端点实现说明

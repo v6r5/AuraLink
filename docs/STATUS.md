@@ -8,6 +8,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 14 / 0.11.1-debu
 ## 已完成
 
 - 仓库骨架（本地，待推 GitHub）：`/root/工作台app开发/AuraLink`
+- **v0.11.2「模型 / 线路 / 用量只读投影」**：适配层接线 `providers` / `models` / `usage` / `model-selection`（GET/PUT，幂等 + 版本冲突 409 + 作用域/等级校验）；App「我的」增只读「模型与用量」卡片（懒加载、能力门禁、三端点全有或全无）；适配层 35→**41**、JVM 148→**153**；见 `SPEC-v0.11.2.md` / `acceptance-v0.11.2.md`。**未做**：`PUT /model-selection` 的 App 写入口（需宿主声明 scope）
 - **v0.12「派活目标书」**：`DispatchBrief` 七字段（目标七问）纯逻辑 + `DispatchMode.PLAIN/STRUCTURED` 双模式 + 结构化表单（必填标红 / `n/2000` 计数 / issues 阻塞 / suggestions 弱提示）+ `POST /dispatch` 可选 `title`（≤48，取目的首行）；调用 `DispatchBriefTest` 12 条（JVM 136→**148**）；见 `SPEC-v0.12.md`。**注**：该功能随 `0.11.1-debug`（versionCode 14）构建一并交付，versionName 未单独升到 0.12
 - **v0.11.1「多线路候选」（P1–P3 已实现，P4 真机待验）**：一台主机可存多条候选地址（本机/局域网/隧道/公网），连接时按优先级探测择优
   - 数据层：`host_lines` 表 + `hosts.active_line_id`（DB v2→v3 增量迁移，按 `base_url` 回填首选线路，历史远程明文 http 标 `invalid` 不删除）；`HostLines` 纯逻辑（归一化/类型推断/排序/60s 冷却/状态映射）
@@ -28,7 +29,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 14 / 0.11.1-debu
 - **v0.10「安全收口」**：token 迁 Android Keystore（TokenCipher AES-256-GCM + TokenVault AndroidKeyStore；旧 SQLite/SharedPreferences 明文自动迁移并清除；不可用降级内存 + 首页提示）；权限与隐私说明（连接页 + 我的）；`.github/dependabot.yml` 四个生态；见 `SPEC-v0.10.md` / `acceptance-v0.10.md`
 - **v0.10.1「工具优先壳」**（UI-REDESIGN-SHELL Phase 1–4）：`ui/shell/` 新增 `AppShell`（顶栏 + 固定 3 核心底栏 + 响应式左右侧栏/模态抽屉 + 折叠持久化）、`Route`/`NavState` 路由返回栈、`FeatureRegistry` 编译期扩展注册表（槽位/能力门禁/路由解析，生产为空不预建业务页）、`TaskFilters`；`UiState` 用 `nav` 替代 `tab`/`selectedTaskId`/`auditOpen`（派生属性兼容）；左侧栏（主机/派活/刷新/收件箱与任务筛选/审计/后端健康/扩展区）与右侧栏（主机状态/待办队列/任务上下文/最近活动/快捷运维）；后端健康独立页 `/ops/backend-health`、壳内 404；见 `SPEC-v0.10.1.md` / `acceptance-v0.10.1.md`
 - **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`/events`（快照差分 + 游标）、`/approvals*`（注入提供方）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）、`POST /tasks/{id}/messages`；Bearer 鉴权 + 版本协商 + 幂等回执 24h
-- **测试**：JVM **148/148**（含 Route 29 / FeatureRegistry 17 / TaskFilters 8 / PetDomain 10 / HostLines 11 / HostProbe 7 / HostUrl 5 / DispatchBrief 12 / ReadOnlyProjection 6 / ReadOnlyEndpoint 3）、契约 24/24、清单校验 15/15、适配层 35/35、后端 66/66（v0.11.3 的 `ParkAppsTest` 12 条与其 29 条契约测试尚未并入本树）
+- **测试**：JVM **153/153**（含 Route 29 / FeatureRegistry 17 / TaskFilters 8 / PetDomain 10 / HostLines 11 / HostProbe 7 / HostUrl 5 / DispatchBrief 12 / ModelsProjection 5 / ReadOnlyProjection 6 / ReadOnlyEndpoint 3）、契约 24/24、清单校验 15/15、适配层 **41/41**、后端 66/66
 - **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/acceptance v0.1–v0.8、plan v0.1–v0.3、tasks v0.1–v0.4、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
 - **构建**：本地工具链（JDK 17 + SDK 35 + Gradle 8.9 + qemu aapt2）可产 debug/release；CI（契约测试 + 单测 + APK）/ Release（tag 触发、签名可选、SHA256）
 
