@@ -1373,3 +1373,34 @@ v0.11 宠物 P0（小屋/表达/设置 + 情绪投影）
 
 - **新增 v0.11h 自动路由**（依赖 v0.11c 模型与余额 + 显示模型）：后端路由决策/策略 API/预算与 fallback 链 + App「自动路由」设置页、输入区胶囊「自动」、回复路由回执与手动覆盖、审计/告警联动；估 **3–5 天**；依赖契约 minor（`routing-policy`/`routing.preview`/回复 `routing` 元数据）或后端独立接口。
 - 验收：默认规则下图片/简单文字/复杂任务/生图 TTS 路由正确；不可用/超窗口/超预算模型被跳过并显示原因；fallback 可见且不冒充；手动覆盖立即生效（本对话）；无候选明确报错不发送；规则保存/切换需确认+幂等+expectedVersion；只读 token 不可改；审计可查。
+
+---
+
+## 18. 多引擎/多 Harness 参考：dsh-together（2026-12-22 追加，参考非依赖）
+
+> 用户询问「在同一个 DSH 对话中切换 9 大原生编程智能体，保留各自原生运行时与订阅，并提供上下文交接、共享笔记、AI 自动审批与跨引擎团队协作」并指明参考仓库。已核实对应插件为 **`shkzhang/dsh-together`**（npm `dsh-harness-together`，MIT，TypeScript；当前 v0.1.20 支持 10 引擎：DSH、Codex、Claude Code、ZCode、GitHub Copilot、OpenCode、Antigravity、Cursor、Grok CLI、Kimi Code；`engines.dsh >=0.2.2-rc.5 <0.4.0-0`）。本机已装入 web profile（备份 `web.bak-20261222-1412`），仅作评估；AuraLink **不依赖**该插件，只借鉴其交互与架构概念。
+
+### 18.1 能力拆解（供 AuraLink 对照）
+
+| 能力 | dsh-together 做法 | AuraLink 落点/状态 |
+| --- | --- | --- |
+| 同对话切引擎（保留原生运行时与订阅） | 统一选择器（输入框右下角/`/harness`）：引擎→模型→思考强度；各引擎 CLI 用各自登录态与订阅 | **不照搬**（AuraLink 是控制台+宠物，不是编程 Agent 宿主）；若未来做编程域，按扩展机制接 `/ext/...`，底栏仍 3 核心 |
+| 上下文交接（handoff） | 切换/接力时生成交接摘要，后续引擎承接上下文 | 对应 §15.1 上下文分层与摘要；「交接摘要」可作任务详情/宠物表达的知识传递模型 |
+| 共享笔记 | 跨引擎共享笔记区，供多个引擎读写 | 对应 §15.1 长期记忆/域记忆；跨引擎共享须按命名空间与授权，不混库 |
+| 回复徽标（引擎/模型） | 每条回复独立保留引擎与模型徽标 | 对应 §16 显示模型（回复模型徽标、路由回执） |
+| 统一模型选择器 + 模型信息卡 | 上下文长度、四类榜单、相对成本、思考强度；额度环与重置日期 | 对应 §16.2 选择器/信息卡、§10.6.8 余额与额度 |
+| AI 自动审批 | 自动批准引擎操作（可配） | **AuraLink 不默认自动审批**：写操作仍需二次确认/人工闸门（constitution）；如要做「AI 预审」只能给建议，最终批准由用户/策略显式授权并留审计 |
+| 跨引擎团队协作 | 多引擎组队、按引擎能力分配任务 | 对应 M2 队列/优先级/去重、FeatureRegistry 扩展；团队协作如未来启用需独立 SPEC，不预写页面 |
+| 扩展功能（智能界面/侧边对话/目标增强等） | 可选子插件 | 与我们「GenUI 待定」「提示词加强→v0.11g」对应；不直接安装其子插件到 AuraLink |
+
+### 18.2 安全与边界（AuraLink 立场）
+
+- dsh-together 的「AI 自动审批」与 AuraLink 现行「写操作幂等+二次确认+expectedVersion」冲突；AuraLink 不接受无约束自动审批；若要引入「AI 预审建议」须另立 ADR，且默认不自动放行。
+- 引擎的订阅/登录态由各原生 CLI 自行管理，AuraLink 不读取、不复制、不代理其凭据；AuraLink 模型源与余额见 §10.6.8/§16/§17。
+- 多引擎切换/交接只共享**显式摘要/笔记**，不把某引擎会话原文或私密内容自动写入记忆；可见审计 traceId。
+- 本机安装的 dsh-together 可能引入额外工具与审批行为；不把它作为 AuraLink 的必需依赖，不改变 AuraLink 架构。
+
+### 18.3 参考链接
+
+- 仓库：https://github.com/shkzhang/dsh-together ；npm：`dsh-harness-together`；官网：https://shkzhang.github.io/dsh-together/
+- 安装（仅评估用，需重启 DSH）：`dsh plugin --profile web add dsh-harness-together`
