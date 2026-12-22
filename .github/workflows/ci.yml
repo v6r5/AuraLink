@@ -27,6 +27,17 @@ jobs:
       - name: Run adapter tests
         run: node --test adapters/auralink-host-adapter/test/*.test.mjs
 
+  backend:
+    name: 后端测试（backend）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run backend tests
+        run: node --test backend/test/*.test.mjs
+
   android:
     name: Android 单元测试 + debug APK
     runs-on: ubuntu-latest

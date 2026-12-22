@@ -1,6 +1,6 @@
 # 架构与需求（AuraLink）
 
-> 版本：0.3.0（投产化前最后一次架构归档）· 2026-12-21
+> 版本：0.8.0 · 2026-12-22（随各版本增量更新）
 > 一句话：**原生 Android 控制台**，只做 UI 投影；业务事实源在 DSH 宿主，经 `/host-adapter/v1` 契约通信。
 
 ## 1. 需求
@@ -15,7 +15,7 @@
 2. **本地容器运维工具**：连本机 proot 里的 DSH（`127.0.0.1:3080`），看能力与健康、断线重连。
 3. **可完全自定义前端**：宿主自带 Web UI 可自定（见 [CUSTOM-FRONTEND.md](CUSTOM-FRONTEND.md)）；本 App 保持原生、可继续扩展页面。
 
-### 1.2 功能范围（已交付 v0.3）
+### 1.2 功能范围（已交付 v0.8）
 
 | 能力 | 状态 |
 | --- | --- |
@@ -24,8 +24,12 @@
 | 收件箱 / 任务列表 / 任务详情（只读投影） | ✅ |
 | 派活（表单 + 二次确认 + 幂等键） | ✅ |
 | 任务动作（停止；暂停/恢复如实降级） | ✅ |
-| 审批同意/拒绝（宿主侧暂无数据源，显示原因码） | ✅ 契约与单测层 |
-| 事件（游标 `GET /events`） | 契约已定义，App 待接（G-46） |
+| 审批同意/拒绝（缺提供方 503 `NO_PROVIDER`，不伪造） | ✅ v0.7 接线 |
+| 审批队列（收件箱顶部列表 / 点选决定 / 冲突重取 / 离线入队） | ✅ v0.8 |
+| 事件（游标 `GET /events` + 最近活动 + `gap` 全量重取） | ✅ v0.7 |
+| 多主机分组 + 本地审计 + 待发队列 | ✅ v0.4 |
+| 前端双模式（原生 / 宿主 Web）+ 前台健康探测 | ✅ v0.5 |
+| 对话面板 + 断网入队 | ✅ v0.6 |
 
 ### 1.3 非功能需求
 
@@ -60,6 +64,8 @@
 └──────────────────────────────────────────────────────────────┘
 ```
 
+v0.7 增补：App 侧新增 `data/EventFeed`（游标 / 去重 / 上限 100 / `gap`），宿主侧新增 `GET /events`（会话快照差分）与 `GET|POST /approvals*`（`approvalProvider`，未注入 503 `NO_PROVIDER`）。
+
 **数据流（写）**：UI 确认 → ViewModel 生成/复用幂等键 → `HostApi.dispatch` → 适配层校验键与字段 → 建会话 + 投提示词 → 201 `{taskId}` → App 刷新任务列表（不做乐观更新）。
 
 **失败流**：409 `VERSION_CONFLICT` → 清本地版本、提示刷新；503 `CAPABILITY_UNAVAILABLE` → 按钮置灰 + 原因码；网络错 → 可重试（同幂等键）。
@@ -88,6 +94,9 @@ AuraLink/
 │       │   │   ├── HostApi.kt            47 端点的客户端子集 + 容错解析
 │       │   │   ├── HostStore.kt          连接配置（→ 多主机）
 │       │   │   ├── LocalDb.kt            SQLite：hosts/audit/outbox
+│       │   │   ├── EventFeed.kt          事件游标/去重/上限/gap（v0.7）
+│       │   │   ├── HealthProbe.kt        前台探活（指数退避，v0.5）
+│       │   │   ├── UiPrefs.kt            前端模式偏好（原生 / Web，v0.5）
 │       │   │   └── CapabilityLabels.kt   能力名与原因码中文映射
 │       │   └── ui/
 │       │       ├── HomeScreen.kt         三 Tab + 列表 + 详情 + 徽标
@@ -95,14 +104,15 @@ AuraLink/
 │       │       ├── AuraLinkViewModel.kt 状态编排与写流程
 │       │       ├── DispatchDialogs.kt    派活表单/确认
 │       │       ├── WriteDialogs.kt       动作/审批确认
+│       │       ├── WebScreen.kt          宿主 Web 承载（v0.5，不注册 JS 桥）
 │       │       ├── Theme.kt / tokens/   设计令牌
 │       └── test/java/dev/auralink/data/    JVM 单测
 ├── adapters/auralink-host-adapter/           宿主侧 Node 插件（契约实现）
 │   ├── index.js                          webServer 注册 + 服务注入
 │   ├── lib/handler.js                   端点实现 + 幂等 + 能力表
-│   ├── test/adapter.test.mjs            26 条适配层测试
+│   ├── test/adapter.test.mjs            30 条适配层测试
 │   └── contract/host-adapter-contract.v1.json   冻结契约（副本）
-├── contract-v1/                         契约本体 + 21 条契约测试 + 假宿主
+├── contract-v1/                         契约本体 + 22 条契约测试 + 假宿主
 ├── docs/                                宪法/决定/SPEC/ADR/运维/缺口文档
 ├── tools/                               构建、自检、无 git 推送脚本
 ├── templates/sdd/                       SPEC/plan/tasks/acceptance 模板
@@ -111,7 +121,7 @@ AuraLink/
 
 ## 5. 关键约束（不可违背）
 
-- **D7**：不内嵌 WebView 承载界面；DSH Web UI 只用系统浏览器外开。
+- **D7**：默认原生壳，不内嵌 WebView 承载界面；v0.5 起按 ADR 0005 / A24 提供可选「DSH 原生 Web」模式（不注册 JS 桥、不注入 token），D7 已部分撤销。
 - **A19/ADR 0004**：事件走游标 `GET /events`，不做 WebSocket、不做后台周期轮询。
 - **A20**：沙箱部署/内核/开机自启属一体式方案，不在本仓库。
 - **constitution §三**：下游唯一事实源；能力缺失必须降级而不是伪造。
@@ -122,12 +132,12 @@ AuraLink/
 
 | 层 | 手段 | 当前证据 |
 | --- | --- | --- |
-| 契约 | `node --test contract-v1/tests/contract.test.mjs` | 21/21 |
-| 适配层 | `node --test adapters/auralink-host-adapter/test/*.test.mjs` | 26/26 |
-| App | `:app:testDebugUnitTest`（JVM + MockWebServer） | 27/27 |
+| 契约 | `node --test contract-v1/tests/contract.test.mjs` | 22/22 |
+| 适配层 | `node --test adapters/auralink-host-adapter/test/*.test.mjs` | 30/30 |
+| App | `:app:testDebugUnitTest`（JVM + MockWebServer） | 37/37 |
 | 构建 | `tools/build-android-local.sh :app:assembleDebug` | BUILD SUCCESSFUL |
 | 真机 | 安装 APK → 连宿主 → 派活/停止 | 待 Shizuku/白名单（见 STATUS） |
 
 ## 7. 演进路线
 
-见 [GAP-BACKLOG.md](GAP-BACKLOG.md)：v0.4 多主机 + 健康探测 + 实例标识 + Keystore；v0.5 可观测；v0.6 安全与治理。
+见 [GAP-BACKLOG.md](GAP-BACKLOG.md)：v0.4 多主机 + 审计 + 发件箱、v0.5 前端双模式 + 前台健康探测、v0.6 对话 + 断网入队、v0.7 事件增量刷新均已交付；剩余候选（真机验证、Keystore、暂停/恢复）见 backlog。

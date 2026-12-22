@@ -41,13 +41,13 @@ node --version                                             # v24.22.3
 cd /root/工作台app开发/AuraLink
 ```
 
-**契约测试**（21 条，只需 Node）：
+**契约测试**（22 条，只需 Node）：
 
 ```bash
 node --test contract-v1/tests/contract.test.mjs
 ```
 
-**适配层测试**（26 条）：
+**适配层测试**（30 条）：
 
 ```bash
 node --test adapters/auralink-host-adapter/test/*.test.mjs
@@ -150,6 +150,6 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## 9. 卸载与清数据影响
 
 - **只清缓存**：不影响连接配置，重开 App 仍能自动重连。
-- **清数据**：会清空本机私有数据 —— 当前版本连接信息存在 SharedPreferences `host_connection`（主机地址、token、hostId/hostName），清掉后需重新填写。`ARCHITECTURE.md` 规划中的 SQLite `hosts/audit/outbox` **尚未落地**，代码里没有 `LocalDb`。
+- **清数据**：会清空本机私有数据 —— 连接配置已落地到 SQLite `auralink.db`（`app/src/main/java/dev/auralink/data/LocalDb.kt`，`DB_VERSION = 1`），四张表：`hosts`（主机地址 / token / hostId / last_status）、`audit`（审计流水）、`outbox`（断网写队列，幂等键唯一）、`meta`（`active_host_id`）；DDL 见 [DATA-MODEL.md](DATA-MODEL.md)。UI 偏好另存 SharedPreferences `ui_prefs`；旧版 `host_connection` 仅用于一次性迁移读取，不再写入。清数据后需重新填写地址与 token。
 - **卸载**：同样清掉上述连接数据；宿主侧任务与会话历史不受影响，重新装并填回地址/token 即可。
 - debug 与 release 是两个不同 applicationId，清一方不影响另一方。

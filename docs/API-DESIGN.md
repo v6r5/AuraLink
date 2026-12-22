@@ -55,9 +55,9 @@
 | `status=partial` | 渲染并标出原因；块级可用性看 `data` 内块对象 |
 | `status=unavailable` | 入口置灰/隐藏并显示 `reasons`，不得回退到假数据 |
 
-实现现状：适配层只输出 `ready`/`unavailable`（不可用时 `reasons=['UNSUPPORTED']`），当前 ready 的只有 `tasks`（需 `sessionQuery`）与 `dispatch`（需 `sessionController`）；`tasks` 的写侧动作同样依赖 `sessionController`。
+实现现状：适配层只输出 `ready`/`unavailable`；`tasks`（需 `sessionQuery`）、`events`（同源派生）就绪；`dispatch` 与 `tasks` 写侧依赖 `sessionController`；`approvals` 需注入 `approvalProvider`，否则 `unavailable` + `NO_PROVIDER`。
 
-## 4. 端点分组（47 个，按契约 `group` 字段）
+## 4. 端点分组（契约 47 个 + v1.1 提案 1 个）
 
 组名只在组内首行标出，后续行留空；五组依次为 system 3、inbox-tasks 13、models-readonly 10、content-files 11、vibecoding 10（其 `workflow.blocks` 子能力恒不可用且无端点承载）。
 
@@ -70,6 +70,7 @@
 |  | `GET /tasks` | tasks | read | 否 | — | — | 是 |
 |  | `GET /tasks/{taskId}` | tasks | read | 否 | — | — | 是 |
 |  | `POST /tasks/{taskId}/actions` | tasks | write | 是 | 必 | 必 | 是 |
+|  | `POST /tasks/{taskId}/messages` | tasks（v1.1 提案） | write | 是 | 必 | — | 是 |
 |  | `GET /agents` | agents | read | 否 | — | — | 否 |
 |  | `GET /projects` | projects | read | 否 | — | — | 否 |
 |  | `POST /dispatch` | dispatch | write | 是 | 必 | — | 是 |
@@ -78,7 +79,7 @@
 |  | `PUT /tasks/{taskId}/dag` | dag | write | 是 | 必 | 必 | 否 |
 |  | `GET /approvals` | approvals | read | 否 | — | — | 否 |
 |  | `GET /approvals/{approvalId}` | approvals | read | 否 | — | — | 否 |
-|  | `POST /approvals/{approvalId}/decision` | approvals | write | 是 | 必 | 必 | 否 |
+|  | `POST /approvals/{approvalId}/decision` | approvals | write | 是 | 必 | 必 | 是 |
 | models-readonly | `GET /providers` | providers | read | 否 | — | — | 否 |
 |  | `GET /models` | models | read | 否 | — | — | 否 |
 |  | `GET /model-selection` | model-selection | read | 否 | — | — | 否 |
@@ -99,7 +100,7 @@
 |  | `GET /files/raw` | files | read | 否 | — | — | 否 |
 |  | `GET /maintenance` | maintenance | read | 否 | — | — | 否 |
 |  | `GET /maintenance/backups` | maintenance | read | 否 | — | — | 否 |
-|  | `GET /events` | events | read | 否 | — | — | 否 |
+|  | `GET /events` | events | read | 否 | — | — | 是 |
 | vibecoding | `GET /vibecoding/workflow/templates` | vibecoding / workflow.templates | read | 否 | — | — | 否 |
 |  | `POST /vibecoding/workflow/projects` | vibecoding / workflow.projects | write | 是 | 必 | — | 否 |
 |  | `GET /vibecoding/workflow/projects` | vibecoding / workflow.projects | read | 否 | — | — | 否 |
@@ -113,7 +114,7 @@
 
 ## 5. 事件通道
 
-`GET /events?cursor=&limit=` → `data{events:[{id, type, at, payload}], nextCursor, gap}`。`gap=true` 表示游标断档，App 必须全量重取，不得当作「无事件」。v1 **不做 WebSocket、不做后台周期轮询**（ADR 0004）：只在页面可见时前台拉一次增量并保留显式刷新入口。实现现状：`/events` 尚未接线，返回 503 `CAPABILITY_UNAVAILABLE` + `details.reason=UNSUPPORTED`。
+`GET /events?cursor=&limit=` → `data{events:[{id, type, at, payload}], nextCursor, gap}`。`gap=true` 表示游标断档，App 必须全量重取，不得当作「无事件」。v1 **不做 WebSocket、不做后台周期轮询**（ADR 0004）：只在页面可见时前台拉一次增量并保留显式刷新入口。实现现状（v0.7）：适配层由会话快照差分产出事件，`sessionQuery` 可用即声明 `events` ready；无 `sessionQuery` 时 503 `CAPABILITY_UNAVAILABLE` + `UNSUPPORTED`。App 侧只在连接建立与前台探活成功时拉取，`gap` 时全量重取。
 
 ## 6. 适配层映射（据 `handler.js` 实况）
 
@@ -126,6 +127,9 @@
 | 详情其余块 | — | `overview` ready；`subtasks`、`outputs` 标 unavailable + `UNSUPPORTED`、`items=null`；整体 `availability=partial` |
 | `POST /dispatch` | `sessionController.create()` + `prompt(mode='queue')` | 字段仅 `goal`（必填 ≤2000）、`cwd`、`agentPreset`、`title`；其它字段 → 400 `UNSUPPORTED_FIELD`；成功 201 `{taskId}` |
 | `POST /tasks/{id}/actions` | `sessionController.cancel()` | 只实现 `stop`；`pause`/`resume` → 503 `CAPABILITY_UNAVAILABLE` + `UNSUPPORTED`；成功 200 `{taskId, action:'stop', status:'stopped', taskVersion}` |
+| `POST /tasks/{id}/messages` | `sessionController.prompt()` | 字段仅 `text`(1–4000)、`mode`(queue/steer)；同键同体不重复投递 |
+| `GET /events` | `sessionQuery.listSessions` 快照差分 | 新增 `task.created`、状态变化 `task.updated`（带 `previousStatus`）、消失 `task.removed`；`ev:<seq>` 游标、limit 50/100、内存 500 条、断档 `gap` |
+| `GET/POST /approvals*` | `approvalProvider`（`list`/`get`/`decide`） | 未注入 → 503 `NO_PROVIDER`；决定需 write + 幂等键 + `expectedVersion`，版本冲突 409 |
 | `taskVersion` | `sessionController.state().cursor` | DSH 事件序号；`expectedVersion=0` 视为「无版本期望」，跳过冲突校验 |
 
 建会话成功但 `prompt` 抛错 → 502 `UPSTREAM_UNAVAILABLE`，`details.taskId` 回填且**不写幂等回执**。`TaskSummary` 字段集合契约未逐项定义，实现当前只产出 `id/title/status/projectId/updatedAt`。

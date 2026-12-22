@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URI
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 const val CONTRACT_VERSION = "1.0"
@@ -138,12 +139,65 @@ data class ApprovalResult(
     val approvalVersion: Int?
 )
 
+// ---------- v0.8 审批队列（只读列表） ----------
+
+data class ApprovalItem(
+    val id: String,
+    val status: String,
+    val version: Int,
+    val taskId: String?,
+    val title: String,
+    val requestedBy: String?,
+    val summary: String?,
+    val createdAt: String?
+)
+
+data class ApprovalPage(
+    val items: List<ApprovalItem>,
+    val availability: Availability
+)
+
+// ---------- v0.9 后端 /health 分项 ----------
+
+data class BackendCheck(
+    val name: String,
+    val status: String,
+    val detail: String?,
+    val reason: String?
+)
+
+data class BackendHealth(
+    val status: String,
+    val version: String,
+    val checks: List<BackendCheck>
+)
+
+// ---------- v0.7 事件流 ----------
+
+data class HostEvent(
+    val id: String,
+    val type: String,
+    val at: String,
+    val taskId: String?,
+    val status: String?
+)
+
+data class EventPage(
+    val events: List<HostEvent>,
+    val nextCursor: String?,
+    /** true 表示游标断档：调用方要全量重取，不能当成「没有事件」。 */
+    val gap: Boolean,
+    val availability: Availability
+)
+
 sealed class ApiResult<out T> {
     data class Success<T>(
         val hostId: String,
         val generatedAt: String,
         val availability: Availability,
-        val value: T
+        val value: T,
+        /** 本次请求的 X-Trace-Id（响应头回传，用于日志/审计串联）。 */
+        val traceId: String? = null
     ) : ApiResult<T>()
 
     data class Failure(
@@ -151,7 +205,8 @@ sealed class ApiResult<out T> {
         val code: String,
         val message: String,
         val retryable: Boolean,
-        val reason: String?
+        val reason: String?,
+        val traceId: String? = null
     ) : ApiResult<Nothing>()
 }
 
@@ -212,6 +267,45 @@ class HostApi(
         get("$baseUrl$ADAPTER_PREFIX/tasks/${encodePathSegment(taskId)}") { data, availability ->
             parseTaskDetail(data, availability)
         }
+
+    /** 审批队列（只读）：能力 approvals 非 ready 时调用方不应发请求。 */
+    fun fetchApprovals(): ApiResult<ApprovalPage> =
+        get("$baseUrl$ADAPTER_PREFIX/approvals") { data, availability ->
+            parseApprovals(data, availability)
+        }
+
+    /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
+    fun fetchEvents(cursor: String? = null, limit: Int? = null): ApiResult<EventPage> {
+        val query = buildList {
+            if (!cursor.isNullOrBlank()) add("cursor=" + encodeQuery(cursor))
+            if (limit != null) add("limit=$limit")
+        }.joinToString("&")
+        val suffix = if (query.isEmpty()) "" else "?$query"
+        return get("$baseUrl$ADAPTER_PREFIX/events$suffix") { data, availability ->
+            val array = data.optJSONArray("events") ?: JSONArray()
+            val events = buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val payload = item.optJSONObject("payload")
+                    add(
+                        HostEvent(
+                            id = item.optString("id"),
+                            type = item.optString("type"),
+                            at = item.optString("at"),
+                            taskId = payload?.optString("taskId")?.takeIf { it.isNotBlank() },
+                            status = payload?.optString("status")?.takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+            EventPage(
+                events = events,
+                nextCursor = data.optString("nextCursor").takeIf { it.isNotBlank() && it != "null" },
+                gap = data.optBoolean("gap", false),
+                availability = availability
+            )
+        }
+    }
 
     /** 派活：必须带 Idempotency-Key；同一 key + 同一 body 重放返回首次响应。 */
     fun dispatch(goal: String, idempotencyKey: String): ApiResult<DispatchResult> =
@@ -282,18 +376,20 @@ class HostApi(
     }
 
     private fun <T> get(url: String, parseData: (JSONObject, Availability) -> T): ApiResult<T> {
+        val traceId = UUID.randomUUID().toString()
         val request = try {
             Request.Builder()
                 .url(url)
                 .header("Authorization", "Bearer $token")
                 .header("X-Contract-Version", CONTRACT_VERSION)
                 .header("Accept", "application/json")
+                .header("X-Trace-Id", traceId)
                 .get()
                 .build()
         } catch (e: IllegalArgumentException) {
-            return ApiResult.Failure(null, "BAD_URL", "主机地址无效：${e.message}", false, null)
+            return ApiResult.Failure(null, "BAD_URL", "主机地址无效：${e.message}", false, null, traceId)
         }
-        return execute(request, parseData)
+        return execute(request, traceId, parseData)
     }
 
     private fun <T> post(
@@ -302,6 +398,7 @@ class HostApi(
         idempotencyKey: String,
         parseData: (JSONObject, Availability) -> T
     ): ApiResult<T> {
+        val traceId = UUID.randomUUID().toString()
         val request = try {
             Request.Builder()
                 .url(url)
@@ -309,20 +406,23 @@ class HostApi(
                 .header("X-Contract-Version", CONTRACT_VERSION)
                 .header("Accept", "application/json")
                 .header("Idempotency-Key", idempotencyKey)
+                .header("X-Trace-Id", traceId)
                 .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         } catch (e: IllegalArgumentException) {
-            return ApiResult.Failure(null, "BAD_URL", "主机地址无效：${e.message}", false, null)
+            return ApiResult.Failure(null, "BAD_URL", "主机地址无效：${e.message}", false, null, traceId)
         }
-        return execute(request, parseData)
+        return execute(request, traceId, parseData)
     }
 
     private fun <T> execute(
         request: Request,
+        requestTraceId: String,
         parseData: (JSONObject, Availability) -> T
     ): ApiResult<T> {
         return try {
             client.newCall(request).execute().use { response ->
+                val traceId = response.header("X-Trace-Id")?.takeIf { it.isNotBlank() } ?: requestTraceId
                 val bodyText = response.body?.string().orEmpty()
                 val json = try {
                     JSONObject(bodyText)
@@ -340,7 +440,8 @@ class HostApi(
                             retryable = error.optBoolean("retryable", false),
                             reason = error.optJSONObject("details")
                                 ?.optString("reason")
-                                ?.takeIf { it.isNotBlank() }
+                                ?.takeIf { it.isNotBlank() },
+                            traceId = traceId
                         )
                     } else {
                         ApiResult.Failure(
@@ -348,13 +449,14 @@ class HostApi(
                             code = "HTTP_${response.code}",
                             message = "主机返回 HTTP ${response.code}（响应不是契约错误外壳）",
                             retryable = response.code >= 500,
-                            reason = null
+                            reason = null,
+                            traceId = traceId
                         )
                     }
                 } else if (json == null) {
-                    ApiResult.Failure(response.code, "PROTOCOL_ERROR", "响应不是 JSON", false, null)
+                    ApiResult.Failure(response.code, "PROTOCOL_ERROR", "响应不是 JSON", false, null, traceId)
                 } else {
-                    parseEnvelope(json, parseData)
+                    parseEnvelope(json, traceId, parseData)
                 }
             }
         } catch (e: IOException) {
@@ -363,7 +465,8 @@ class HostApi(
                 code = "NETWORK",
                 message = "无法连接主机：${e.message ?: e.javaClass.simpleName}",
                 retryable = true,
-                reason = null
+                reason = null,
+                traceId = requestTraceId
             )
         }
     }
@@ -385,7 +488,11 @@ private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
  * 解析并校验契约外壳。
  * unavailable 时 data 必须为 null；ready / partial 时 data 必须非 null。
  */
-internal fun <T> parseEnvelope(json: JSONObject, parseData: (JSONObject, Availability) -> T): ApiResult<T> {
+internal fun <T> parseEnvelope(
+    json: JSONObject,
+    traceId: String? = null,
+    parseData: (JSONObject, Availability) -> T
+): ApiResult<T> {
     val hostId = json.optString("hostId", "")
     val schemaVersion = json.optString("schemaVersion", "")
     val generatedAt = json.optString("generatedAt", "")
@@ -395,7 +502,7 @@ internal fun <T> parseEnvelope(json: JSONObject, parseData: (JSONObject, Availab
         return ApiResult.Failure(
             null, "PROTOCOL_ERROR",
             "响应外壳不符合契约 v1（hostId / schemaVersion / generatedAt / availability）",
-            false, null
+            false, null, traceId
         )
     }
 
@@ -408,33 +515,34 @@ internal fun <T> parseEnvelope(json: JSONObject, parseData: (JSONObject, Availab
         checkedAt = availabilityJson.optString("checkedAt", "")
     )
     if (status !in setOf("ready", "partial", "unavailable")) {
-        return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability.status 非法：$status", false, null)
+        return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability.status 非法：$status", false, null, traceId)
     }
 
     val data = json.optJSONObject("data")
     if (status == "unavailable") {
         if (data != null) {
-            return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability=unavailable 但 data 非 null", false, null)
+            return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability=unavailable 但 data 非 null", false, null, traceId)
         }
         return ApiResult.Failure(
             httpStatus = 200,
             code = "CAPABILITY_UNAVAILABLE",
             message = "主机声明能力不可用",
             retryable = false,
-            reason = reasons.firstOrNull()
+            reason = reasons.firstOrNull(),
+            traceId = traceId
         )
     }
     if (data == null) {
-        return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability=$status 但 data 为 null", false, null)
+        return ApiResult.Failure(null, "PROTOCOL_ERROR", "availability=$status 但 data 为 null", false, null, traceId)
     }
 
     return try {
-        ApiResult.Success(hostId, generatedAt, availability, parseData(data, availability))
+        ApiResult.Success(hostId, generatedAt, availability, parseData(data, availability), traceId)
     } catch (e: Exception) {
         ApiResult.Failure(
             null, "PROTOCOL_ERROR",
             "解析 data 失败：${e.message ?: e.javaClass.simpleName}",
-            false, null
+            false, null, traceId
         )
     }
 }
@@ -590,6 +698,102 @@ internal fun parseApprovalResult(data: JSONObject): ApprovalResult = ApprovalRes
     }
 )
 
+internal fun parseApprovals(data: JSONObject, availability: Availability): ApprovalPage {
+    val items = data.optJSONArray("items").objects().map { obj ->
+        ApprovalItem(
+            id = obj.optString("id", ""),
+            status = obj.optString("status", "").ifBlank { "pending" },
+            version = obj.optInt("version", 0),
+            taskId = obj.optString("taskId", "").takeIf { it.isNotBlank() },
+            title = obj.firstString("title", "subject", "summary"),
+            requestedBy = obj.optString("requestedBy", "").takeIf { it.isNotBlank() },
+            summary = obj.optString("summary", "").takeIf { it.isNotBlank() },
+            createdAt = obj.optString("createdAt", "").takeIf { it.isNotBlank() }
+        )
+    }
+    return ApprovalPage(items = items, availability = availability)
+}
+
+internal fun parseBackendHealth(json: JSONObject): BackendHealth? {
+    val status = json.optString("status", "")
+    if (status !in setOf("ok", "degraded", "fail")) return null
+    val checksJson = json.optJSONObject("checks") ?: return null
+    val checks = checksJson.keys().asSequence().mapNotNull { key ->
+        val obj = checksJson.optJSONObject(key) ?: return@mapNotNull null
+        val checkStatus = obj.optString("status", "")
+        if (checkStatus !in setOf("ok", "degraded", "fail")) return@mapNotNull null
+        BackendCheck(
+            name = key,
+            status = checkStatus,
+            detail = obj.optString("detail", "").takeIf { it.isNotBlank() },
+            reason = obj.optString("reason", "").takeIf { it.isNotBlank() }
+        )
+    }.toList()
+    return BackendHealth(
+        status = status,
+        version = json.optString("version", ""),
+        checks = checks
+    )
+}
+
+/** 读取 PR Agent 后端（backend/）的 GET /health；不携带设备 token（后端 /health 无需鉴权）。 */
+object BackendHealthClient {
+    fun fetch(baseUrl: String, client: OkHttpClient = HostApi.defaultClient()): ApiResult<BackendHealth> {
+        val url = baseUrl.trim().trimEnd('/') + "/health"
+        val request = try {
+            Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+        } catch (e: IllegalArgumentException) {
+            return ApiResult.Failure(null, "BAD_URL", "后端地址无效：${e.message}", false, null)
+        }
+        return try {
+            client.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty()
+                val json = try {
+                    JSONObject(bodyText)
+                } catch (e: Exception) {
+                    null
+                }
+                if (!response.isSuccessful) {
+                    val error = json?.optJSONObject("error")
+                    ApiResult.Failure(
+                        httpStatus = response.code,
+                        code = error?.optString("code", "HTTP_${response.code}") ?: "HTTP_${response.code}",
+                        message = error?.optString("message", "后端健康检查失败") ?: "后端返回 HTTP ${response.code}",
+                        retryable = response.code >= 500,
+                        reason = null
+                    )
+                } else if (json == null) {
+                    ApiResult.Failure(response.code, "PROTOCOL_ERROR", "后端响应不是 JSON", false, null)
+                } else {
+                    val health = parseBackendHealth(json)
+                        ?: return ApiResult.Failure(
+                            response.code, "PROTOCOL_ERROR",
+                            "后端 /health 响应缺少 status/checks", false, null
+                        )
+                    ApiResult.Success(
+                        hostId = "backend",
+                        generatedAt = "",
+                        availability = Availability(health.status, emptyList(), "backend:/health", ""),
+                        value = health
+                    )
+                }
+            }
+        } catch (e: IOException) {
+            ApiResult.Failure(
+                httpStatus = null,
+                code = "NETWORK",
+                message = "无法连接后端：${e.message ?: e.javaClass.simpleName}",
+                retryable = true,
+                reason = null
+            )
+        }
+    }
+}
+
 internal fun parseAvailability(obj: JSONObject?): Availability? {
     if (obj == null) return null
     val status = obj.optString("status", "")
@@ -619,7 +823,7 @@ private fun JSONArray?.objects(): List<JSONObject> {
 private fun encodeQuery(value: String): String =
     java.net.URLEncoder.encode(value, "UTF-8")
 
-private fun encodePathSegment(value: String): String =
+internal fun encodePathSegment(value: String): String =
     java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
 private fun JSONArray?.stringList(): List<String> {

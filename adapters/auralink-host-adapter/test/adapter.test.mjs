@@ -105,7 +105,7 @@ test('GET /meta 返回契约外壳与完整能力表（全部 unavailable/UNSUPP
         const capabilities = body.data.capabilities;
         assert.ok(Object.keys(capabilities).length >= 20);
         assert.equal(capabilities.approvals.status, 'unavailable');
-        assert.deepEqual(capabilities.approvals.reasons, ['UNSUPPORTED']);
+        assert.deepEqual(capabilities.approvals.reasons, ['NO_PROVIDER']);
         assert.equal(capabilities.approvals.writable, false);
         assert.equal(Object.keys(capabilities.vibecoding.subcapabilities).length, 7);
 
@@ -533,7 +533,7 @@ test('/meta 在接上 sessionController 后声明 dispatch 可写、tasks 可写
         assert.equal(body.data.capabilities.dispatch.writable, true);
         assert.equal(body.data.capabilities.tasks.writable, true);
         assert.equal(body.data.capabilities.approvals.status, 'unavailable');
-        assert.deepEqual(body.data.capabilities.approvals.reasons, ['UNSUPPORTED']);
+        assert.deepEqual(body.data.capabilities.approvals.reasons, ['NO_PROVIDER']);
     } finally {
         await server.close();
     }
@@ -755,6 +755,287 @@ test('POST /tasks/{id}/messages：缺 text → 400；缺幂等键 → 400；read
         const notFound = await postMessage(server.base, 'nope', { text: '你好' }, 'k-msg-4');
         assert.equal(notFound.status, 404);
         assert.equal(controller.calls.prompt.length, 0);
+    } finally {
+        await server.close();
+    }
+});
+
+// ---------- v0.7：/events 游标轮询 ----------
+function mutableSessionQuery() {
+    const state = {
+        sessions: [{ header: { id: 's1', createdAt: Date.UTC(2026, 11, 20) }, live: true, persisted: true }]
+    };
+    return {
+        state,
+        query: {
+            listSessions: async () => state.sessions,
+            readTitleSnapshots: async (ids) =>
+                ids.map((id) => ({ sessionId: id, status: 'fulfilled', value: { session: { id } } })),
+            readSurface: async (id) => ({ session: { id }, events: [] })
+        }
+    };
+}
+
+test('GET /events：首调建基线，之后按快照差分给增量，游标断档给 gap', async () => {
+    const fixture = mutableSessionQuery();
+    const handler = createAdapterHandler({
+        hostId: 'host-events',
+        tokens: [{ token: READ_TOKEN, scope: 'read' }],
+        services: { sessionQuery: fixture.query }
+    });
+    const server = await startServer(handler);
+    try {
+        const first = await (await fetch(`${server.base}/events`, { headers: auth() })).json();
+        assert.deepEqual(first.data.events, [], '首调只建基线，不把存量任务当新事件');
+        assert.equal(first.data.gap, false);
+        assert.equal(first.data.nextCursor, 'ev:0');
+
+        fixture.state.sessions.push({
+            header: { id: 's2', createdAt: Date.UTC(2026, 11, 21) },
+            live: false,
+            persisted: true
+        });
+        const second = await (await fetch(`${server.base}/events?cursor=ev:0`, { headers: auth() })).json();
+        assert.equal(second.data.events.length, 1);
+        assert.equal(second.data.events[0].type, 'task.created');
+        assert.equal(second.data.events[0].payload.taskId, 's2');
+        assert.equal(second.data.nextCursor, 'ev:1');
+
+        fixture.state.sessions[0].live = false;
+        const third = await (await fetch(`${server.base}/events?cursor=ev:1`, { headers: auth() })).json();
+        assert.equal(third.data.events[0].type, 'task.updated');
+        assert.equal(third.data.events[0].payload.previousStatus, 'live');
+
+        const stale = await (await fetch(`${server.base}/events?cursor=ev:99`, { headers: auth() })).json();
+        assert.equal(stale.data.gap, true, '游标超前（适配层重启）按断档处理，不报错卡死轮询');
+
+        const bad = await fetch(`${server.base}/events?cursor=oops`, { headers: auth() });
+        assert.equal(bad.status, 400);
+        assert.equal((await bad.json()).error.details.reason, 'INVALID_CURSOR');
+
+        const meta = await (await fetch(`${server.base}/meta`, { headers: auth() })).json();
+        assert.equal(meta.data.capabilities.events.status, 'ready');
+        assert.deepEqual(meta.data.capabilities.approvals.reasons, ['NO_PROVIDER']);
+    } finally {
+        await server.close();
+    }
+});
+
+// ---------- v0.7：审批队列与决定 ----------
+function fakeApprovalProvider() {
+    const store = new Map([
+        [
+            'a1',
+            {
+                id: 'a1',
+                title: '发布到生产',
+                taskId: 's1',
+                status: 'pending',
+                version: 2,
+                createdAt: Date.UTC(2026, 11, 21)
+            }
+        ]
+    ]);
+    const fail = (code, extra) => {
+        const error = new Error(code);
+        error.code = code;
+        Object.assign(error, extra || {});
+        throw error;
+    };
+    return {
+        store,
+        provider: {
+            list: async () => [...store.values()],
+            get: async (id) => store.get(id) || null,
+            decide: async (id, { decision, reason, expectedVersion }) => {
+                const current = store.get(id);
+                if (!current) fail('NOT_FOUND');
+                if (current.version !== expectedVersion) fail('VERSION_CONFLICT', { currentVersion: current.version });
+                const next = {
+                    ...current,
+                    status: decision === 'approve' ? 'approved' : 'rejected',
+                    version: current.version + 1,
+                    decision,
+                    ...(reason ? { reason } : {})
+                };
+                store.set(id, next);
+                return next;
+            }
+        }
+    };
+}
+
+const approvalHandler = () => {
+    const fake = fakeApprovalProvider();
+    return {
+        fake,
+        handler: createAdapterHandler({
+            hostId: 'host-approvals',
+            tokens: [
+                { token: READ_TOKEN, scope: 'read' },
+                { token: WRITE_TOKEN, scope: 'write' }
+            ],
+            services: { approvalProvider: fake.provider }
+        })
+    };
+};
+
+const decide = (server, body, { token = WRITE_TOKEN, key = 'idem-approval-1' } = {}) =>
+    fetch(`${server.base}/approvals/a1/decision`, {
+        method: 'POST',
+        headers: { ...auth(token), 'content-type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
+        body: JSON.stringify(body)
+    });
+
+test('审批：队列/详情可读，缺提供方时 503 NO_PROVIDER', async () => {
+    const { handler } = approvalHandler();
+    const server = await startServer(handler);
+    try {
+        const list = await (await fetch(`${server.base}/approvals`, { headers: auth() })).json();
+        assert.equal(list.data.items.length, 1);
+        assert.equal(list.data.items[0].status, 'pending');
+        assert.equal(list.data.items[0].version, 2);
+
+        const detail = await (await fetch(`${server.base}/approvals/a1`, { headers: auth() })).json();
+        assert.equal(detail.data.approval.title, '发布到生产');
+
+        const missing = await fetch(`${server.base}/approvals/nope`, { headers: auth() });
+        assert.equal(missing.status, 404);
+
+        const meta = await (await fetch(`${server.base}/meta`, { headers: auth() })).json();
+        assert.equal(meta.data.capabilities.approvals.status, 'ready');
+        assert.equal(meta.data.capabilities.approvals.writable, true);
+    } finally {
+        await server.close();
+    }
+
+    const bare = createAdapterHandler({ hostId: 'host-bare', tokens: [{ token: READ_TOKEN, scope: 'read' }] });
+    const bareServer = await startServer(bare);
+    try {
+        const res = await fetch(`${bareServer.base}/approvals`, { headers: auth() });
+        assert.equal(res.status, 503);
+        assert.equal((await res.json()).error.details.reason, 'NO_PROVIDER');
+    } finally {
+        await bareServer.close();
+    }
+});
+
+test('审批决定：作用域/幂等键/必填校验/版本冲突/成功后重放', async () => {
+    const { handler, fake } = approvalHandler();
+    const server = await startServer(handler);
+    try {
+        assert.equal((await decide(server, { decision: 'approve', expectedVersion: 2 }, { token: READ_TOKEN })).status, 403);
+        assert.equal((await decide(server, { decision: 'approve', expectedVersion: 2 }, { key: '' })).status, 400);
+
+        const noVersion = await decide(server, { decision: 'approve' });
+        assert.equal(noVersion.status, 400);
+        assert.equal((await noVersion.json()).error.details.reason, 'EXPECTED_VERSION_REQUIRED');
+
+        const noReason = await decide(server, { decision: 'reject', expectedVersion: 2 });
+        assert.equal(noReason.status, 400);
+        assert.equal((await noReason.json()).error.details.reason, 'REASON_REQUIRED');
+
+        const conflict = await decide(server, { decision: 'approve', expectedVersion: 1 });
+        assert.equal(conflict.status, 409);
+        assert.equal((await conflict.json()).error.details.reason, 'VERSION_CONFLICT');
+
+        const ok = await decide(server, { decision: 'approve', expectedVersion: 2 }, { key: 'idem-ok' });
+        assert.equal(ok.status, 200);
+        const okBody = await ok.json();
+        assert.equal(okBody.data.status, 'approved');
+        assert.equal(okBody.data.approvalVersion, 3);
+        assert.equal(fake.store.get('a1').status, 'approved');
+
+        const replay = await decide(server, { decision: 'approve', expectedVersion: 2 }, { key: 'idem-ok' });
+        assert.equal(replay.status, 200);
+        assert.equal(replay.headers.get('idempotency-replayed'), 'true');
+
+        const again = await decide(server, { decision: 'reject', reason: '重复决定', expectedVersion: 3 }, { key: 'idem-again' });
+        assert.equal(again.status, 409);
+        assert.equal((await again.json()).error.details.reason, 'ACTION_NOT_ALLOWED');
+    } finally {
+        await server.close();
+    }
+});
+
+test('v0.8 插件 apply：从宿主 ctx 取到 approvalProvider 时接线，取不到保持 NO_PROVIDER', async () => {
+    const routes = [];
+    const fakeApproval = fakeApprovalProvider();
+    const ctxWithProvider = {
+        effect(fn) {
+            return fn();
+        },
+        webServer: {
+            register(route) {
+                routes.push(route);
+                return () => {};
+            }
+        },
+        get(name) {
+            return name === 'approvalProvider' ? fakeApproval.provider : undefined;
+        }
+    };
+    apply(ctxWithProvider, { hostId: 'host-wired', tokens: [{ token: READ_TOKEN, scope: 'read' }, { token: WRITE_TOKEN, scope: 'write' }] });
+    const server = await startServer(routes[0].handler);
+    try {
+        const meta = await (await fetch(`${server.base}/meta`, { headers: auth() })).json();
+        assert.equal(meta.data.capabilities.approvals.status, 'ready');
+        assert.equal(meta.data.capabilities.approvals.writable, true);
+        const list = await (await fetch(`${server.base}/approvals`, { headers: auth() })).json();
+        assert.equal(list.data.items.length, 1);
+        assert.equal(list.data.items[0].id, 'a1');
+    } finally {
+        await server.close();
+    }
+
+    const routesBare = [];
+    apply(
+        {
+            effect(fn) { return fn(); },
+            webServer: { register(route) { routesBare.push(route); return () => {}; } }
+        },
+        { hostId: 'host-bare-2', tokens: [{ token: READ_TOKEN, scope: 'read' }] }
+    );
+    const bareServer = await startServer(routesBare[0].handler);
+    try {
+        const meta = await (await fetch(`${bareServer.base}/meta`, { headers: auth() })).json();
+        assert.equal(meta.data.capabilities.approvals.status, 'unavailable');
+        assert.deepEqual(meta.data.capabilities.approvals.reasons, ['NO_PROVIDER']);
+        const res = await fetch(`${bareServer.base}/approvals`, { headers: auth() });
+        assert.equal(res.status, 503);
+        assert.equal((await res.json()).error.details.reason, 'NO_PROVIDER');
+    } finally {
+        await bareServer.close();
+    }
+});
+
+test('v0.9 X-Trace-Id：合法沿用并回传，非法/缺失重新生成，请求日志带 traceId', async () => {
+    const logs = [];
+    const handlerWithLog = createAdapterHandler({
+        hostId: 'host-trace',
+        tokens: [{ token: READ_TOKEN, scope: 'read' }],
+        logger: (entry) => logs.push(entry)
+    });
+    const server = await startServer(handlerWithLog);
+    try {
+        const first = await fetch(`${server.base}/meta`, {
+            headers: { ...auth(), 'X-Trace-Id': 'trace-abcdef12' }
+        });
+        assert.equal(first.status, 200);
+        assert.equal(first.headers.get('x-trace-id'), 'trace-abcdef12');
+        assert.equal(logs[0].event, 'adapter.request');
+        assert.equal(logs[0].traceId, 'trace-abcdef12');
+
+        const second = await fetch(`${server.base}/meta`, {
+            headers: { ...auth(), 'X-Trace-Id': 'bad' }
+        });
+        const generated = second.headers.get('x-trace-id');
+        assert.notEqual(generated, 'bad');
+        assert.match(generated, /^[A-Za-z0-9._-]{8,64}$/);
+        assert.equal(logs[1].traceId, generated);
+
+        const third = await fetch(`${server.base}/meta`, { headers: auth() });
+        assert.match(third.headers.get('x-trace-id'), /^[A-Za-z0-9._-]{8,64}$/);
     } finally {
         await server.close();
     }

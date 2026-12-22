@@ -73,9 +73,9 @@ class HostStore(context: Context) {
         db.markSeen(target, status)
     }
 
-    fun audit(kind: String, detail: String = "", hostId: String? = null) {
+    fun audit(kind: String, detail: String = "", hostId: String? = null, traceId: String = "") {
         val target = hostId ?: db.activeHost()?.id ?: "-"
-        db.appendAudit(target, kind, detail)
+        db.appendAudit(target, kind, detail, traceId = traceId)
     }
 
     fun auditEntries(limit: Int = 100, hostId: String? = null) = db.audit(limit, hostId)

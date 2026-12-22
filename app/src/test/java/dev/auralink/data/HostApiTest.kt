@@ -4,6 +4,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -590,6 +591,156 @@ class HostApiTest {
         assertEquals("reject", body.getString("decision"))
         assertEquals("证据不足", body.getString("reason"))
         assertEquals(2, body.getInt("expectedVersion"))
+    }
+
+    @Test
+    fun fetchEventsParsesItemsAndSendsCursor() {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                envelope(
+                    """
+                    {
+                      "events": [
+                        { "id": "ev-3", "type": "task.updated", "at": "2026-12-22T00:00:00.000Z",
+                          "payload": { "taskId": "t-9", "status": "running", "previousStatus": "queued" } }
+                      ],
+                      "nextCursor": "ev:3",
+                      "gap": false
+                    }
+                    """.trimIndent()
+                )
+            )
+        )
+
+        val page = api().fetchEvents(cursor = "ev:2", limit = 20).successValue()
+
+        assertEquals(1, page.events.size)
+        assertEquals("ev-3", page.events.first().id)
+        assertEquals("task.updated", page.events.first().type)
+        assertEquals("t-9", page.events.first().taskId)
+        assertEquals("running", page.events.first().status)
+        assertEquals("ev:3", page.nextCursor)
+        assertFalse(page.gap)
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        val path = request.path ?: ""
+        assertTrue("path was $path", path.startsWith("/host-adapter/v1/events?"))
+        assertTrue("path was $path", path.contains("cursor="))
+        assertTrue("path was $path", path.contains("limit=20"))
+    }
+
+    @Test
+    fun fetchEventsSurfacesGapAndEmptyCursor() {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                envelope("""{ "events": [], "nextCursor": "ev:9", "gap": true }""")
+            )
+        )
+
+        val page = api().fetchEvents().successValue()
+
+        assertTrue(page.gap)
+        assertTrue(page.events.isEmpty())
+        assertEquals("ev:9", page.nextCursor)
+        assertEquals("/host-adapter/v1/events", server.takeRequest().path)
+    }
+
+    @Test
+    fun requestCarriesTraceIdAndParsesResponseHeader() {
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("X-Trace-Id", "trace-resp-12345")
+                .setBody(envelope("""{ "items": [], "nextCursor": null }"""))
+        )
+
+        val result = api().fetchTasks()
+        assertTrue("expected Success but was $result", result is ApiResult.Success)
+        @Suppress("UNCHECKED_CAST")
+        val success = result as ApiResult.Success<TaskPage>
+        assertEquals("trace-resp-12345", success.traceId)
+        assertTrue(success.value.items.isEmpty())
+
+        val request = server.takeRequest()
+        val sentTraceId = request.getHeader("X-Trace-Id")
+        assertTrue("X-Trace-Id missing", !sentTraceId.isNullOrBlank())
+        assertTrue(
+            "X-Trace-Id invalid: $sentTraceId",
+            sentTraceId!!.matches(Regex("^[A-Za-z0-9._-]{8,64}$"))
+        )
+    }
+
+    @Test
+    fun fetchApprovalsParsesQueueItems() {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                envelope(
+                    """
+                    {
+                      "items": [
+                        { "id": "ap1", "title": "发布到生产", "status": "pending", "version": 2,
+                          "taskId": "t-1", "requestedBy": "agent", "summary": "涉及高风险文件",
+                          "createdAt": "2026-12-22T00:00:00.000Z" },
+                        { "id": "ap2", "subject": "次要审批", "status": "approved", "version": 3 }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+            )
+        )
+
+        val page = api().fetchApprovals().successValue()
+
+        assertEquals(2, page.items.size)
+        val first = page.items.first()
+        assertEquals("ap1", first.id)
+        assertEquals("发布到生产", first.title)
+        assertEquals("pending", first.status)
+        assertEquals(2, first.version)
+        assertEquals("t-1", first.taskId)
+        assertEquals("agent", first.requestedBy)
+        assertEquals("涉及高风险文件", first.summary)
+        assertEquals("2026-12-22T00:00:00.000Z", first.createdAt)
+        // title 缺失时回落到 subject；可选字段缺省为 null
+        assertEquals("ap2", page.items[1].id)
+        assertEquals("次要审批", page.items[1].title)
+        assertNull(page.items[1].taskId)
+        assertNull(page.items[1].requestedBy)
+        assertEquals("ready", page.availability.status)
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/host-adapter/v1/approvals", request.path)
+    }
+
+    @Test
+    fun parseBackendHealthParsesChecksAndRejectsMalformed() {
+        val json = org.json.JSONObject(
+            """
+            {
+              "status": "degraded",
+              "version": "0.1.0",
+              "checks": {
+                "agent": { "status": "ok", "detail": "pid 1" },
+                "config": { "status": "ok", "detail": "version 1" },
+                "memory": { "status": "ok", "detail": "ok" },
+                "github": { "status": "degraded", "reason": "NOT_CONFIGURED", "detail": "缺环境变量" }
+              }
+            }
+            """.trimIndent()
+        )
+        val parsed = parseBackendHealth(json)
+        assertTrue(parsed != null)
+        assertEquals("degraded", parsed!!.status)
+        assertEquals("0.1.0", parsed.version)
+        assertEquals(4, parsed.checks.size)
+        val github = parsed.checks.first { it.name == "github" }
+        assertEquals("degraded", github.status)
+        assertEquals("NOT_CONFIGURED", github.reason)
+        assertNull(parseBackendHealth(org.json.JSONObject("""{"status":"weird"}""")))
+        assertNull(parseBackendHealth(org.json.JSONObject("""{"status":"ok"}""")))
+        val emptyChecks = parseBackendHealth(org.json.JSONObject("""{"status":"ok","checks":{}}"""))
+        assertTrue(emptyChecks != null && emptyChecks.checks.isEmpty())
     }
 
     @Suppress("UNCHECKED_CAST")

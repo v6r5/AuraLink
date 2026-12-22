@@ -4,6 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.auralink.data.ApiResult
+import dev.auralink.data.ApprovalPage
+import dev.auralink.data.AuditEntry
+import dev.auralink.data.BackendHealth
+import dev.auralink.data.BackendHealthClient
+import dev.auralink.data.EventFeed
 import dev.auralink.data.HostApi
 import dev.auralink.data.HostHealth
 import dev.auralink.data.HostMeta
@@ -17,6 +22,7 @@ import dev.auralink.data.InboxPage
 import dev.auralink.data.TaskDetail
 import dev.auralink.data.TaskPage
 import dev.auralink.data.displayMessage
+import dev.auralink.data.encodePathSegment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -67,6 +73,9 @@ data class UiState(
     val formError: String? = null,
     val tab: Int = 0,
     val inbox: LoadState<InboxPage> = LoadState.Idle,
+    /** 审批队列（v0.8）：仅当 approvals 能力 ready 时才请求；不可用时显示原因码。 */
+    val approvals: LoadState<ApprovalPage> = LoadState.Idle,
+    val approvalUi: ApprovalUi = ApprovalUi(),
     val tasks: LoadState<TaskPage> = LoadState.Idle,
     val loadingMoreTasks: Boolean = false,
     val loadMoreError: String? = null,
@@ -81,7 +90,15 @@ data class UiState(
     /** 自研对话面板：对当前任务追加消息。 */
     val chat: ChatUi = ChatUi(),
     /** 本地待发写队列条数（outbox）；>0 时「我的」显示入口。 */
-    val outboxPending: Int = 0
+    val outboxPending: Int = 0,
+    /** 本地审计查看页（v0.9）：只读投影，支持类型/时间筛选与文本导出。 */
+    val auditOpen: Boolean = false,
+    val audit: LoadState<List<AuditEntry>> = LoadState.Idle,
+    /** PR Agent 后端 /health 分项展示（v0.9）。 */
+    val backendUrl: String = "http://127.0.0.1:8787",
+    val backendHealth: LoadState<BackendHealth> = LoadState.Idle,
+    /** /events 增量游标与最近活动（只读投影）。 */
+    val events: EventFeed = EventFeed()
 )
 
 data class ChatUi(
@@ -90,6 +107,12 @@ data class ChatUi(
     val error: String? = null,
     val receipt: String? = null,
     val idempotencyKey: String? = null
+)
+
+/** 审批队列的展开项与拒绝理由草稿（纯界面状态）。 */
+data class ApprovalUi(
+    val expandedId: String? = null,
+    val reason: String = ""
 )
 
 /** 派活表单状态。requestedKey 在提交成功后才作废，失败重试沿用同一个键。 */
@@ -128,6 +151,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var detailJob: Job? = null
     private var writeJob: Job? = null
     private var healthJob: Job? = null
+    private var eventsJob: Job? = null
+    private var approvalsJob: Job? = null
     private val healthProbe = HealthProbe()
 
     /** 只保存在内存里，不进 UiState（避免被日志/状态快照带出）。 */
@@ -144,7 +169,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 tokenInput = saved.token,
                 connection = Connection.Connecting,
                 hosts = savedHosts,
-                frontMode = uiPrefs.frontMode()
+                frontMode = uiPrefs.frontMode(),
+                backendUrl = uiPrefs.backendUrl()
             )
             connect(restoring = true)
         } else {
@@ -152,6 +178,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     hosts = savedHosts,
                     frontMode = uiPrefs.frontMode(),
+                    backendUrl = uiPrefs.backendUrl(),
                     outboxPending = runCatching { store.pendingCount() }.getOrDefault(0)
                 )
             }
@@ -262,11 +289,74 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         _state.update {
             it.copy(
                 tab = index,
+                auditOpen = false,
                 selectedTaskId = null,
                 taskDetail = LoadState.Idle
             )
         }
         ensureTabLoaded()
+    }
+
+    // ---------- v0.9 本地审计查看（只读） ----------
+
+    fun openAudit() {
+        _state.update { it.copy(auditOpen = true) }
+        loadAudit()
+    }
+
+    fun closeAudit() {
+        _state.update { it.copy(auditOpen = false) }
+    }
+
+    fun loadAudit() {
+        _state.update { it.copy(audit = LoadState.Loading) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { store.auditEntries(limit = 200) }
+            }
+            result.fold(
+                onSuccess = { entries ->
+                    _state.update { it.copy(audit = LoadState.Ready(entries)) }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(audit = LoadState.Failed("读取本地审计失败：${error.message ?: error.javaClass.simpleName}"))
+                    }
+                }
+            )
+        }
+    }
+
+    // ---------- v0.9 后端 /health 分项 ----------
+
+    fun onBackendUrlChange(value: String) {
+        uiPrefs.setBackendUrl(value)
+        _state.update { it.copy(backendUrl = value) }
+    }
+
+    fun checkBackendHealth() {
+        val snapshot = _state.value
+        val check = HostUrl.check(snapshot.backendUrl)
+        if (check is HostUrl.Check.Rejected) {
+            _state.update { it.copy(backendHealth = LoadState.Failed("后端地址无效：${check.reason}")) }
+            return
+        }
+        val baseUrl = (check as HostUrl.Check.Ok).baseUrl
+        _state.update { it.copy(backendHealth = LoadState.Loading) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                BackendHealthClient.fetch(baseUrl)
+            }
+            when (result) {
+                is ApiResult.Success -> _state.update {
+                    it.copy(backendHealth = LoadState.Ready(result.value))
+                }
+
+                is ApiResult.Failure -> _state.update {
+                    it.copy(backendHealth = LoadState.Failed(result.displayMessage()))
+                }
+            }
+        }
     }
 
     /** 用户在连接页点「连接并进入」。 */
@@ -298,6 +388,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     fun disconnect() {
         connectJob?.cancel()
         healthJob?.cancel()
+        eventsJob?.cancel()
+        approvalsJob?.cancel()
         healthProbe.reset()
         inboxJob?.cancel()
         tasksJob?.cancel()
@@ -330,6 +422,48 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * 审批队列（v0.8）：approvals 能力非 ready 时**不发请求**，直接显示原因码
+     * （如 NO_PROVIDER），绝不用空列表冒充「没有待审批」。
+     */
+    fun loadApprovals() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "approvals", "审批")
+        if (gate != null) {
+            approvalsJob?.cancel()
+            _state.update { it.copy(approvals = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(approvals = LoadState.Loading) }
+        approvalsJob?.cancel()
+        approvalsJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchApprovals()
+            }
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(approvals = LoadState.Ready(result.value)) }
+                is ApiResult.Failure -> _state.update {
+                    it.copy(approvals = LoadState.Failed(result.displayMessage()))
+                }
+            }
+        }
+    }
+
+    /** 点选审批条目：展开/收起决定操作；切换时清空上一条的理由草稿。 */
+    fun toggleApproval(approvalId: String) {
+        _state.update {
+            val expanded = if (it.approvalUi.expandedId == approvalId) null else approvalId
+            it.copy(approvalUi = ApprovalUi(expandedId = expanded, reason = ""))
+        }
+    }
+
+    fun onApprovalReasonChange(value: String) {
+        _state.update {
+            it.copy(approvalUi = it.approvalUi.copy(reason = value.take(1000)))
+        }
+    }
+
     fun loadTasks() {
         val snapshot = _state.value
         val connection = snapshot.connection as? Connection.Connected ?: return
@@ -345,7 +479,13 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 HostApi(connection.hostUrl, currentToken).fetchTasks()
             }
             when (result) {
-                is ApiResult.Success -> _state.update { it.copy(tasks = LoadState.Ready(result.value)) }
+                is ApiResult.Success -> _state.update {
+                    it.copy(
+                        tasks = LoadState.Ready(result.value),
+                        // 全量重取完成：断档提示收掉，事件基线由下一次拉取重建。
+                        events = it.events.copy(gap = false)
+                    )
+                }
                 is ApiResult.Failure -> _state.update { it.copy(tasks = LoadState.Failed(result.displayMessage())) }
             }
         }
@@ -388,6 +528,42 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
 
                 is ApiResult.Failure -> _state.update {
                     it.copy(loadingMoreTasks = false, loadMoreError = result.displayMessage())
+                }
+            }
+        }
+    }
+
+    /**
+     * 拉 `/events` 增量（G-46）：游标由 [EventFeed] 维护，`gap` 时全量重取任务并把游标归零。
+     * 只在连接可用、能力已就绪且非离线时执行；离开工作台即停止（ADR 0004，不做后台轮询）。
+     */
+    fun pullEvents() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        if (connection.offline) return
+        val capability = connection.meta.capabilities.firstOrNull { it.key == "events" } ?: return
+        if (capability.status != "ready") return
+        if (eventsJob?.isActive == true) return
+        val cursor = snapshot.events.cursor
+        eventsJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchEvents(cursor)
+            }
+            when (result) {
+                is ApiResult.Success -> {
+                    val page = result.value
+                    _state.update { it.copy(events = EventFeed.onPage(it.events, page)) }
+                    if (page.gap) {
+                        store.audit("events_gap", "游标断档，全量重取任务", traceId = result.traceId.orEmpty())
+                        _state.update {
+                            it.copy(events = EventFeed.afterFullRefresh(it.events).copy(gap = true))
+                        }
+                        loadTasks()
+                    }
+                }
+
+                is ApiResult.Failure -> _state.update {
+                    it.copy(events = EventFeed.onFailure(it.events, result.displayMessage()))
                 }
             }
         }
@@ -532,6 +708,10 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             _state.update { it.copy(write = WriteUi(error = "拒绝必须填写理由")) }
             return
         }
+        if (reason.length > 1000) {
+            _state.update { it.copy(write = WriteUi(error = "理由不能超过 1000 字")) }
+            return
+        }
         _state.update {
             it.copy(write = WriteUi(confirm = WriteConfirm.Approval(approvalId, decision, reason.trim(), expectedVersion)))
         }
@@ -574,6 +754,11 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 is WriteConfirm.Approval -> {
+                    val body = JSONObject()
+                        .put("decision", confirm.decision)
+                        .put("expectedVersion", confirm.expectedVersion)
+                    if (confirm.reason.isNotBlank()) body.put("reason", confirm.reason)
+                    val path = "/approvals/${encodePathSegment(confirm.approvalId)}/decision"
                     val result = withContext(Dispatchers.IO) {
                         HostApi(connection.hostUrl, currentToken).approvalDecision(
                             confirm.approvalId,
@@ -583,23 +768,67 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             key
                         )
                     }
-                    when (result) {
-                        is ApiResult.Success -> {
-                            val value = result.value
-                            val receipt = "审批=${value.approvalId} 决定=${value.decision} 状态=${value.status}" +
-                                (value.approvalVersion?.let { " · version=$it" } ?: "")
-                            _state.update {
-                                it.copy(write = WriteUi(receipt = receipt), inbox = LoadState.Idle)
-                            }
-                            if (_state.value.tab == 0) loadInbox()
-                            receipt
-                        }
+                            when (result) {
+                                is ApiResult.Success -> {
+                                    val value = result.value
+                                    val receipt = "审批=${value.approvalId} 决定=${value.decision} 状态=${value.status}" +
+                                        (value.approvalVersion?.let { " · version=$it" } ?: "")
+                                    _state.update {
+                                        it.copy(
+                                            write = WriteUi(receipt = receipt),
+                                            approvals = LoadState.Idle,
+                                            approvalUi = ApprovalUi(),
+                                            inbox = LoadState.Idle
+                                        )
+                                    }
+                                    // 不做乐观删除：成功后重取队列（FR-7），收件箱也同步刷新。
+                                    loadApprovals()
+                                    if (_state.value.tab == 0) loadInbox()
+                                    receipt
+                                }
 
-                        is ApiResult.Failure -> {
-                            _state.update { it.copy(write = WriteUi(error = result.displayMessage())) }
-                            result.code
-                        }
-                    }
+                                is ApiResult.Failure -> {
+                                    if (result.code == "NETWORK") {
+                                        // FR-6：网络不可达时入本地 outbox，保留同一个幂等键供重放。
+                                        val queued = withContext(Dispatchers.IO) {
+                                            store.enqueueWrite(
+                                                method = "POST",
+                                                path = path,
+                                                idempotencyKey = key,
+                                                body = body.toString()
+                                            )
+                                        }
+                                        if (queued >= 0) {
+                                            _state.update {
+                                                it.copy(
+                                                    write = WriteUi(
+                                                        error = "网络不可达：审批决定已加入待发队列（未生效），恢复后自动重试"
+                                                    )
+                                                )
+                                            }
+                                            refreshOutboxCount()
+                                            return@launch
+                                        }
+                                    }
+                                    val conflict = result.code == "CONFLICT" &&
+                                        (result.reason == "VERSION_CONFLICT" || result.reason == "ACTION_NOT_ALLOWED")
+                                    val message = result.displayMessage() +
+                                        if (conflict) "；已重新读取审批队列" else ""
+                                    _state.update { it.copy(write = WriteUi(error = message)) }
+                                    when {
+                                        // FR-5：版本冲突 / 已被处理 → 说明情况并重取队列。
+                                        conflict -> loadApprovals()
+                                        result.code == "CAPABILITY_UNAVAILABLE" -> _state.update {
+                                            it.copy(
+                                                approvals = LoadState.Failed(
+                                                    "审批能力不可用（${result.reason ?: "unavailable"}）"
+                                                )
+                                            )
+                                        }
+                                    }
+                                    result.code
+                                }
+                            }
                 }
             }
             if (outcome.isBlank()) return@launch
@@ -656,7 +885,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 when (result) {
                     is ApiResult.Success -> {
                         store.markWriteSent(entry.id)
-                        store.audit("outbox_sent", entry.path)
+                        store.audit("outbox_sent", entry.path, traceId = result.traceId.orEmpty())
                     }
 
                     is ApiResult.Failure -> {
@@ -664,7 +893,11 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             store.rescheduleWrite(entry.id, result.message.take(200), entry.attempts + 1)
                         } else {
                             store.markWriteSent(entry.id)
-                            store.audit("outbox_rejected", "${entry.path} · ${result.code}")
+                            store.audit(
+                                "outbox_rejected",
+                                "${entry.path} · ${result.code}",
+                                traceId = result.traceId.orEmpty()
+                            )
                             dropped += 1
                             rejected = result.code
                         }
@@ -678,7 +911,12 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             if (outcomes.any { (_, r) -> r is ApiResult.Success }) {
-                if (_state.value.tab == 0) loadInbox() else if (_state.value.tab == 1) loadTasks()
+                if (_state.value.tab == 0) {
+                    loadInbox()
+                    loadApprovals()
+                } else if (_state.value.tab == 1) {
+                    loadTasks()
+                }
             }
         }
     }
@@ -717,17 +955,27 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             )
                         )
                     }
+                    pullEvents()
                     store.markSeen("reachable")
                     if (outcome.becameOnline) {
-                        store.audit("health_recovered")
-                        if (_state.value.tab == 0) loadInbox() else if (_state.value.tab == 1) loadTasks()
+                        store.audit("health_recovered", traceId = result.traceId.orEmpty())
+                        if (_state.value.tab == 0) {
+                            loadInbox()
+                            loadApprovals()
+                        } else if (_state.value.tab == 1) {
+                            loadTasks()
+                        }
                         flushOutbox()
                     }
                 } else {
                     val outcome = healthProbe.onFailure()
                     store.markSeen("unreachable")
                     if (outcome.becameOffline) {
-                        store.audit("health_offline", "连续 ${healthProbe.consecutiveFailures} 次探活失败")
+                        store.audit(
+                            "health_offline",
+                            "连续 ${healthProbe.consecutiveFailures} 次探活失败",
+                            traceId = (result as? ApiResult.Failure)?.traceId.orEmpty()
+                        )
                     }
                     _state.update {
                         it.copy(
@@ -746,7 +994,10 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         val snapshot = _state.value
         if (snapshot.connection !is Connection.Connected) return
         when (snapshot.tab) {
-            0 -> if (snapshot.inbox is LoadState.Idle) loadInbox()
+            0 -> {
+                if (snapshot.inbox is LoadState.Idle) loadInbox()
+                if (snapshot.approvals is LoadState.Idle) loadApprovals()
+            }
             1 -> if (snapshot.tasks is LoadState.Idle) loadTasks()
         }
     }
@@ -800,7 +1051,11 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                     } else {
                         @Suppress("UNCHECKED_CAST")
                         val healthSuccess = health as ApiResult.Success<HostHealth>
-                        Outcome.Loaded(metaSuccess.value, healthSuccess.value)
+                        Outcome.Loaded(
+                            metaSuccess.value,
+                            healthSuccess.value,
+                            metaSuccess.traceId.orEmpty()
+                        )
                     }
                 }
             }
@@ -809,7 +1064,11 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 is Outcome.Loaded -> {
                     store.save(baseUrl, token, outcome.meta.hostId, outcome.meta.hostName)
                     store.markSeen("reachable")
-                    store.audit("connect", "${outcome.meta.hostName} · ${outcome.meta.dshVersion}")
+                    store.audit(
+                        "connect",
+                        "${outcome.meta.hostName} · ${outcome.meta.dshVersion}",
+                        traceId = outcome.traceId
+                    )
                     currentToken = token
                     _state.update {
                         it.copy(
@@ -823,16 +1082,22 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             ),
                             formError = null,
                             inbox = LoadState.Idle,
+                            approvals = LoadState.Idle,
+                            approvalUi = ApprovalUi(),
+                            auditOpen = false,
+                            audit = LoadState.Idle,
                             tasks = LoadState.Idle,
                             loadingMoreTasks = false,
                             loadMoreError = null,
                             selectedTaskId = null,
                             taskDetail = LoadState.Idle,
+                            events = EventFeed(),
                             hosts = store.hosts()
                         )
                     }
                     ensureTabLoaded()
                     startHealthLoop()
+                    pullEvents()
                     refreshOutboxCount()
                     flushOutbox()
                 }
@@ -840,7 +1105,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 is Outcome.Failed -> {
                     val message = outcome.failure.displayMessage()
                     store.markSeen("unreachable")
-                    store.audit("connect_failed", message.take(200))
+                    store.audit("connect_failed", message.take(200), traceId = outcome.failure.traceId.orEmpty())
                     if (restoring || _state.value.screen == Screen.Home) {
                         _state.update {
                             it.copy(
@@ -859,7 +1124,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     }
 
     private sealed interface Outcome {
-        data class Loaded(val meta: HostMeta, val health: HostHealth) : Outcome
+        data class Loaded(val meta: HostMeta, val health: HostHealth, val traceId: String) : Outcome
         data class Failed(val failure: ApiResult.Failure) : Outcome
     }
 }

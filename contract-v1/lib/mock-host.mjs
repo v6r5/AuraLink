@@ -64,7 +64,32 @@ function commit(store, ticket, status, payload){
   if(ticket && ticket.key) store.set(ticket.key, { hash: ticket.hash, status, payload });
 }
 
-export async function startMockHost({ port = 0 } = {}){
+/** 只保留契约定义的字段；provider 内部结构不外泄。 */
+function normalizeApproval(raw){
+  if(!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
+  const version = Number(raw.version);
+  if(!Number.isInteger(version) || version < 0) return null;
+  const approval = { id: raw.id, status: typeof raw.status === 'string' && raw.status ? raw.status : 'pending', version };
+  for(const field of ['taskId', 'title', 'subject', 'requestedBy', 'summary']){
+    if(typeof raw[field] === 'string' && raw[field]) approval[field] = raw[field];
+  }
+  if(typeof raw.createdAt === 'string' && raw.createdAt) approval.createdAt = raw.createdAt;
+  if(typeof raw.decision === 'string' && raw.decision) approval.decision = raw.decision;
+  if(typeof raw.reason === 'string' && raw.reason) approval.reason = raw.reason;
+  return approval;
+}
+
+/** 注入了审批 provider 时，把 /meta 的 approvals 标为 ready+writable。 */
+function metaWithApprovals(meta){
+  const clone = JSON.parse(JSON.stringify(meta));
+  const caps = clone?.data?.capabilities;
+  if(caps?.approvals){
+    caps.approvals = { ...caps.approvals, status: 'ready', writable: true, reasons: [] };
+  }
+  return clone;
+}
+
+export async function startMockHost({ port = 0, approvals = null } = {}){
   const idempotency = new Map();
   const server = http.createServer(async (req, res) => {
     try {
@@ -97,7 +122,7 @@ export async function startMockHost({ port = 0 } = {}){
       }
 
       // ---- 系统端点 ----
-      if(method === 'GET' && path === '/meta') return send(res, 200, metaReady);
+      if(method === 'GET' && path === '/meta') return send(res, 200, approvals ? metaWithApprovals(metaReady) : metaReady);
       if(method === 'GET' && path === '/health') return send(res, 200, healthOk);
       if(method === 'GET' && path.startsWith('/operations/')){
         if(path === '/operations/op_dispatch_1') return send(res, 200, operationsSucceeded);
@@ -111,8 +136,60 @@ export async function startMockHost({ port = 0 } = {}){
         if(path === '/tasks/t_missing') return send(res, 404, notFoundError);
         return send(res, 200, taskDetailPartial);
       }
+      // ---- 审批：默认无 provider（保持 503 NO_PROVIDER），注入后走 provider ----
+      const approvalMatch = /^\/approvals\/([^/]+)(\/decision)?$/.exec(path);
       if(method === 'GET' && path === '/approvals'){
-        return send(res, 503, approvalsUnavailableError);
+        if(!approvals) return send(res, 503, approvalsUnavailableError);
+        const items = await approvals.list();
+        return send(res, 200, base({ items: (items || []).map(normalizeApproval).filter(Boolean) }));
+      }
+      if(method === 'GET' && approvalMatch && !approvalMatch[2]){
+        if(!approvals) return send(res, 503, approvalsUnavailableError);
+        const one = await approvals.get(decodeURIComponent(approvalMatch[1]));
+        if(!one) return send(res, 404, notFoundError);
+        const approval = normalizeApproval(one);
+        if(!approval) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '审批提供方返回的数据缺 id/version');
+        return send(res, 200, base({ approval }));
+      }
+      if(method === 'POST' && approvalMatch && approvalMatch[2]){
+        if(!approvals) return send(res, 503, approvalsUnavailableError);
+        if(!requireWrite()) return;
+        const approvalId = decodeURIComponent(approvalMatch[1]);
+        const parsed = await readJson(req);
+        if(parsed.error) return sendError(res, 400, 'VALIDATION_FAILED', '请求体不是合法 JSON');
+        const body = parsed.body || {};
+        if(!['approve', 'reject'].includes(body.decision)){
+          return sendError(res, 400, 'VALIDATION_FAILED', 'decision 必须是 approve|reject');
+        }
+        if(body.expectedVersion === undefined){
+          return sendError(res, 400, 'VALIDATION_FAILED', '缺少 expectedVersion', { reason: 'EXPECTED_VERSION_REQUIRED' });
+        }
+        if(body.decision === 'reject' && !String(body.reason || '').trim()){
+          return sendError(res, 400, 'VALIDATION_FAILED', '拒绝必须填写理由', { reason: 'REASON_REQUIRED' });
+        }
+        const ticket = idempotent(idempotency, req, method, path, body);
+        if(ticket.error) return send(res, ticket.error.status, ticket.error.payload);
+        if(ticket.replay) return send(res, ticket.status, ticket.payload, { 'idempotency-replayed': 'true' });
+        let decided;
+        try {
+          decided = await approvals.decide(approvalId, {
+            decision: body.decision,
+            reason: body.reason,
+            expectedVersion: body.expectedVersion
+          });
+        } catch (error) {
+          if(error?.code === 'VERSION_CONFLICT'){
+            return sendError(res, 409, 'CONFLICT', '审批已变化，请刷新后重试', { reason: 'VERSION_CONFLICT', currentVersion: error.currentVersion });
+          }
+          if(error?.code === 'ACTION_NOT_ALLOWED'){
+            return sendError(res, 409, 'CONFLICT', '审批已结束，不能再做决定', { reason: 'ACTION_NOT_ALLOWED' });
+          }
+          if(error?.code === 'NOT_FOUND') return send(res, 404, notFoundError);
+          return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '审批决定未被受理');
+        }
+        const payload = base({ approvalId, decision: body.decision, status: decided.status, approvalVersion: decided.version });
+        commit(idempotency, ticket, 200, payload);
+        return send(res, 200, payload);
       }
 
       // ---- 任务动作（写：幂等 + expectedVersion） ----

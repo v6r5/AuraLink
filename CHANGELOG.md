@@ -4,15 +4,82 @@
 
 ## [Unreleased]
 
+### Backend M0
+- 新建 `backend/`（Node ≥ 22 / ESM / 零第三方依赖）：HTTP 入口、traceId JSON 日志（敏感键/私钥块/Bearer 自动脱敏）、严格配置校验与敏感键拒绝（`CONFIG_SECRET_FIELD`）、配置历史快照与原子保存、`/health` 四检查项、`/metrics` 计数器注册表
+- 仓库根新增 `auralink-config.json`（v1，不含密钥），初始化 `agent-memory/index.jsonl` 与 `config-history/`
+- 测试 21 条（config/log/health/metrics/server）；CI 新增 `backend` job；`backend/README.md` 记录启动、环境变量、端点与安全约束
+- 文档：新增 `docs/acceptance-backend-M0.md`，`docs/SPEC-backend-M0.md` 标记已实现
+
 ### Docs
 - README 版本状态对齐 v0.6.1：前端承载由「三模式」更正为「双模式（原生 / DSH 原生 Web）」，移除已下线的独立 SPA 描述，补齐 v0.4–v0.6 能力清单
 - `docs/STATUS.md` 补 2026-12-22 复验证据（构建 20s；JVM 27/27、契约 21/21、适配层 26/26；镜像 122 文件哈希一致）与 GitHub 远端修正记录（`v6r5/AuraLink`）
+- `docs/STATUS.md` 统一测试计数（JVM 27/27、契约 21/21、适配层 26/26，去掉残留的 23/23、24/24），并按本机实测校准 APK 体积/哈希（10,218,143 B、`d495d4b6…7227`），补 `--rerun-tasks` 全量重建证据（BUILD SUCCESSFUL 40s、41 任务全部 executed）
+- `docs/ARCHITECTURE.md` 归档对齐 v0.7：功能范围表补 v0.4–v0.7（多主机/审计、双前端/探活、对话/入队、事件游标/审批接线），文件树补 `EventFeed.kt`、`HealthProbe.kt`、`UiPrefs.kt`、`WebScreen.kt`，质量表校准为 JVM 36/36 与适配层 29/29，D7 注明 ADR 0005 / A24 已部分撤销，演进路线改写为已交付项
 
 ### Tooling
 - `tools/build-android-local.sh` 支持 `--src <共享存储目录>`：先同步到 `/root/.dsh-build` 再构建，产物按 `aapt2` 版本号命名回拷 `--out`（默认 `/sdcard/dsh/dist`）并写 `.sha256`；修复 versionName 自带 `-debug` 导致的 `-debug-debug` 重名
 - 新增 `tools/sync-shared.sh push|pull|diff`：容器工程 ↔ `/sdcard/dsh/AuraLink` 备份与恢复（pull 时旧目录改名 `.bak-<时间戳>`），diff 为逐文件哈希
 - 文档：`INSTALL.md` 增加「从共享存储构建」、`RUNBOOK-SELFCHECK.md` 增加「工程恢复」步骤
 - `tools/sync-shared.sh diff` 修正误报：比较时排除 `.git`，与 `push` 的排除集合对齐（此前因镜像不含 `.git` 而恒报差异）
+
+## [0.9.0] - 2026-12-22
+
+### Added
+- **traceId 全链路（v0.9）**：`HostApi` 每次请求携带 `X-Trace-Id` 并解析响应头回传值到 `ApiResult.Success/Failure.traceId`；适配层沿用合法 traceId/重生成并通过响应头回传，支持可选 `logger` 记录 `adapter.request`；连接/事件断档/outbox/探活等本地审计写入 traceId
+- **本地审计查看页（只读）**：我的 → 本地审计；类型与时间窗筛选（全部/1h/24h/7d）、空态/无匹配区分、导出文本预览+复制剪贴板
+- **后端 `/health` 分项展示**：我的 → 后端健康（PR Agent）；后端地址可编辑并持久化（默认 `http://127.0.0.1:8787`），调用后端 `/health` 展示总状态/版本/四项检查（agent/config/memory/github），失败明确报错
+- 本地审计 SQLite 升至 v2：`audit` 表新增 `trace_id` 列，v1→v2 用 `ALTER TABLE` 保留历史记录；`AuditEntry` 新增 `traceId`
+- `HostApiTest` 新增 2 条（traceId 请求/响应、`parseBackendHealth`）；适配层新增 1 条（共 31）
+
+### Changed
+- versionCode 10 / versionName 0.9.0
+- JVM 单测 37→39、适配层测试 30→31
+
+### Docs
+- 新增 `docs/SPEC-v0.9.md`、`docs/acceptance-v0.9.md`；README/STATUS/ROADMAP-overall 同步
+
+### Notes
+- 真机界面与迁移未验证（Shizuku/白名单不可用）
+
+## [0.8.0] - 2026-12-22
+
+### Added
+- **审批队列（v0.8）**：收件箱 Tab 顶部新增「待审批」区；点选条目展开同意/拒绝操作，拒绝理由必填（≤1000 字），决定前二次确认
+- `HostApi.fetchApprovals()` / `ApprovalPage` / `ApprovalItem`，解析 `GET /approvals` 队列；新增 `HostApiTest` 1 条（共 22 条）
+- 审批决定失败处理：`409 VERSION_CONFLICT` / `ACTION_NOT_ALLOWED` 说明原因并重取队列；`503 CAPABILITY_UNAVAILABLE` 保持不可用态；网络不可达时入本地 `outbox`（复用同一幂等键重放）
+- 适配层插件 `index.js`：支持从 `ctx.get('approvalProvider')` 或 `config.approvalProvider` 注入审批提供方；取不到保持 `unavailable + NO_PROVIDER`
+- `tools/dev-mock-host.mjs --approvals`：注入 2 条示例审批（`ap-demo-1` / `ap-demo-2`）供真机冒烟；默认仍 503
+- 契约测试新增 mock-host 审批注入用例 1 条（共 22 条）；适配层测试新增插件接线用例 1 条（共 30 条）
+
+### Changed
+- versionCode 9 / versionName 0.8.0
+- 审批队列无 provider 时显示原因码 `NO_PROVIDER`，不用空列表冒充「没有待审批」
+
+### Docs
+- 新增 `docs/acceptance-v0.8.md`，`docs/SPEC-v0.8.md` 标记已实现；`STATUS.md` / `README.md` 校准到 v0.8.0 与测试计数（JVM 37、契约 22、适配层 30）
+
+### Notes
+- 真实宿主审批数据源仍需宿主侧注入 provider；`--approvals` 仅演示用
+- 真机界面核对与离线入队重放的真机注入验证未完成（`phone_sh` 不可用）
+
+## [0.7.0] - 2026-12-22
+
+### Added
+- **事件流增量刷新（G-46）**：任务 Tab 通过 `GET /events` 游标拉增量（首调只建基线、按 id 去重、最多 100 条；`gap` 断档提示 + 全量重取；失败保留游标）；前端状态机 `EventFeed` 纯函数化，新增 7 条单测
+- **适配层 `GET /events`**：会话快照差分产出 `task.created` / `task.updated` / `task.removed`；`ev:<seq>` 游标、`limit` 默认 50 / 上限 100、内存 500 条、断档返回 `gap`；`events` 能力与 `tasks` 同源 ready（只读）
+- **适配层审批提供方注入**：`GET /approvals`、`GET /approvals/{id}`、`POST /approvals/{id}/decision` 走注入的 `approvalProvider`；未注入时 503 `NO_PROVIDER`
+- `HostApi.fetchEvents()` / `HostEvent` / `EventPage`，新增 2 条单测
+
+### Changed
+- versionCode 8 / versionName 0.7.0（`-debug` 后缀由构建脚本追加）
+- `approvals` 能力在未注入提供方时原因码由 `UNSUPPORTED` 改为 `NO_PROVIDER`（更准确，不误导为契约不支持）
+- 适配层测试 26 → 29；JVM 单测 27 → 36
+
+### Docs
+- 新增 `docs/SPEC-v0.7.md`、`docs/acceptance-v0.7.md`；`docs/STATUS.md` 记录 v0.7.0 全量重建证据（BUILD SUCCESSFUL 36s；APK `154a23eb…b77d`）；`README`、`GAP-BACKLOG`、`UI-SCHEME` 同步
+
+### Notes
+- 仍不做 WebSocket / SSE 推送与后台轮询（ADR 0004）；真机事件流验收未完成（`phone_sh` 不可用）
 
 ## [0.6.1] - 2026-12-22
 

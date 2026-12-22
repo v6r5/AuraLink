@@ -46,7 +46,7 @@
 - G-22 通知按主机分渠道（可单独静音）
 - G-23 当前实例醒目标识（本地/远程不混）
 - G-24 token 迁 Keystore；备份导出脱敏
-- G-46 页面可见时拉 `/events` 增量 + `gap` 全量重取（契约端点已定义，适配层待实现）
+- G-46 ~~页面可见时拉 `/events` 增量 + `gap` 全量重取~~ **已实现（v0.7）**：适配层快照差分 + `ev:<seq>` 游标，App 侧 `EventFeed` 合并/去重/断档重取；剩余：SSE/WebSocket 推送不做（ADR 0004）
 
 ### v0.5（运维可观测）
 - G-09 只读监控面板（复用 `GET /maintenance` 的 health/services，先不新增端点）

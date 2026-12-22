@@ -27,7 +27,17 @@ class UiPrefs(context: Context) {
         prefs.edit().putString(KEY_MODE, mode.key).apply()
     }
 
+    /** PR Agent 后端（backend/）健康检查地址；仅 UI 偏好，不存业务数据。 */
+    fun backendUrl(): String = prefs.getString(KEY_BACKEND_URL, null)?.takeIf { it.isNotBlank() }
+        ?: DEFAULT_BACKEND_URL
+
+    fun setBackendUrl(url: String) {
+        prefs.edit().putString(KEY_BACKEND_URL, url.trim()).apply()
+    }
+
     private companion object {
         const val KEY_MODE = "front_mode"
+        const val KEY_BACKEND_URL = "backend_health_url"
+        const val DEFAULT_BACKEND_URL = "http://127.0.0.1:8787"
     }
 }

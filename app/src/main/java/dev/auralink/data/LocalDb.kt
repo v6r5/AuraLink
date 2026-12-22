@@ -28,7 +28,9 @@ data class AuditEntry(
     val at: Long,
     val hostId: String,
     val kind: String,
-    val detail: String
+    val detail: String,
+    /** 本次操作关联的 X-Trace-Id（v0.9，旧记录为空）。 */
+    val traceId: String = ""
 )
 
 /** 断网时的写操作待发队列；幂等键保证重放不会重复生效。 */
@@ -79,7 +81,8 @@ class LocalDb(context: Context) : SQLiteOpenHelper(
                 at INTEGER NOT NULL,
                 host_id TEXT NOT NULL,
                 kind TEXT NOT NULL,
-                detail TEXT NOT NULL DEFAULT ''
+                detail TEXT NOT NULL DEFAULT '',
+                trace_id TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -107,7 +110,21 @@ class LocalDb(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // 本地库只存可重建的辅助数据：结构变化时重建，不迁移历史审计。
+        // v1 → v2：审计表补 trace_id 列；已有审计记录保留（默认空串）。
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE audit ADD COLUMN trace_id TEXT NOT NULL DEFAULT ''")
+                return
+            } catch (e: Exception) {
+                // 结构异常时回退为重建（本地库只存可重建的辅助数据）。
+                recreateAll(db)
+                return
+            }
+        }
+        recreateAll(db)
+    }
+
+    private fun recreateAll(db: SQLiteDatabase) {
         db.execSQL("DROP TABLE IF EXISTS outbox")
         db.execSQL("DROP TABLE IF EXISTS audit")
         db.execSQL("DROP TABLE IF EXISTS hosts")
@@ -186,7 +203,13 @@ class LocalDb(context: Context) : SQLiteOpenHelper(
 
     // ---------- audit ----------
 
-    fun appendAudit(hostId: String, kind: String, detail: String = "", at: Long = System.currentTimeMillis()) {
+    fun appendAudit(
+        hostId: String,
+        kind: String,
+        detail: String = "",
+        at: Long = System.currentTimeMillis(),
+        traceId: String = ""
+    ) {
         writableDatabase.insert(
             "audit",
             null,
@@ -195,6 +218,7 @@ class LocalDb(context: Context) : SQLiteOpenHelper(
                 put("host_id", hostId)
                 put("kind", kind)
                 put("detail", detail)
+                put("trace_id", traceId)
             }
         )
     }
@@ -203,11 +227,26 @@ class LocalDb(context: Context) : SQLiteOpenHelper(
         val selection = if (hostId == null) null else "host_id = ?"
         val args = if (hostId == null) null else arrayOf(hostId)
         return readableDatabase.query(
-            "audit", arrayOf("at", "host_id", "kind", "detail"), selection, args, null, null, "at DESC", limit.toString()
+            "audit",
+            arrayOf("at", "host_id", "kind", "detail", "trace_id"),
+            selection,
+            args,
+            null,
+            null,
+            "at DESC",
+            limit.toString()
         ).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
-                    add(AuditEntry(cursor.getLong(0), cursor.getString(1), cursor.getString(2), cursor.getString(3)))
+                    add(
+                        AuditEntry(
+                            cursor.getLong(0),
+                            cursor.getString(1),
+                            cursor.getString(2),
+                            cursor.getString(3),
+                            cursor.getString(4).orEmpty()
+                        )
+                    )
                 }
             }
         }
@@ -317,7 +356,7 @@ class LocalDb(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DB_NAME = "auralink.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
         const val KEY_ACTIVE_HOST = "active_host_id"
         const val AUDIT_TTL_MS = 30L * 24 * 60 * 60 * 1000
         const val OUTBOX_TTL_MS = 7L * 24 * 60 * 60 * 1000

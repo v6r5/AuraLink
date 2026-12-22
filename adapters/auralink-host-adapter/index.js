@@ -33,6 +33,18 @@ export function apply(ctx, config = {}) {
         });
     }
 
+    // 审批提供方：优先取宿主注入的服务，其次取插件配置；取不到就不注入，
+    // 适配层会保持 approvals unavailable + NO_PROVIDER（不伪造队列）。
+    let injectedApprovalProvider;
+    if (typeof ctx.get === 'function') {
+        try {
+            injectedApprovalProvider = ctx.get('approvalProvider');
+        } catch {
+            injectedApprovalProvider = undefined;
+        }
+    }
+    const approvalProvider = injectedApprovalProvider || config.approvalProvider;
+
     const handler = createAdapterHandler({
         hostId: config.hostId || 'dsh-local',
         hostKind: config.hostKind || 'phone',
@@ -42,6 +54,7 @@ export function apply(ctx, config = {}) {
         tokens,
         services: {
             sessionQuery: ctx.sessionQuery,
+            approvalProvider,
             // 写路径：派活 = 建会话 + 投提示词；停止 = 取消当前回合。
             sessionController: typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
         }

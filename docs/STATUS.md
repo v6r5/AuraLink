@@ -1,9 +1,9 @@
-# 状态（2026-12-22 · v0.6.1）
+# 状态（2026-12-22 · v0.9.0 + Backend M0）
 
 ## 当前版本
 
-`v0.6.1-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测。
-APK：`/sdcard/dsh/dist/AuraLink-0.6.1-debug.apk`（10,201,775 B，sha256 `08df1b12…e5c9`）。
+`v0.9.0-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测 + 事件流增量刷新（`GET /events` 游标）+ 审批队列 + **traceId 全链路 / 本地审计页 / 后端 `/health` 分项**。
+APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 10 / 0.9.0-debug，10,267,295 B，sha256 `705095ce…2501`，2026-12-22 全量重建产物）。
 
 ## 已完成
 
@@ -11,39 +11,46 @@ APK：`/sdcard/dsh/dist/AuraLink-0.6.1-debug.apk`（10,201,775 B，sha256 `08df1
 - **v0.1「能装能连」**：Kotlin 2.0.21 + Compose + OkHttp；`/meta`、`/health`、URL 安全校验、连接持久化、三 Tab 壳、能力表与降级横幅
 - **v0.2「只读投影」**：收件箱 / 任务列表 / 任务详情（overview + messages / subtasks / outputs），`LoadState` 区分失败与空数据
 - **v0.3「写路径」**：派活 FAB（表单 + 二次确认）、任务动作（停止不可逆提示）、审批同意/拒绝（拒绝必填理由）；`Idempotency-Key` 一次性复用策略、`expectedVersion`、`VERSION_CONFLICT` 提示刷新、能力门禁、成功后重拉（无乐观更新）
-- **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）；Bearer 鉴权 + 版本协商 + 幂等回执 24h
-- **测试**：JVM 27/27、契约 21/21、适配层 26/26
-- **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/plan/tasks/acceptance v0.1–v0.3、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
+- **v0.7「事件流增量刷新」**：任务页 `GET /events` 游标增量（首调建基线、按 id 去重、最多 100 条；`gap` 断档提示 + 全量重取；失败保留游标）；适配层事件源由会话快照差分推导（内存 500 条、`ev:<seq>` 游标），审批提供方改为注入式（未注入 → `NO_PROVIDER`）
+- **v0.8「审批队列」**：收件箱 Tab 顶部「待审批」区（能力门禁；无 provider 显示 `NO_PROVIDER`，不用空列表冒充）；点选条目展开同意/拒绝（拒绝理由必填），决定带 `Idempotency-Key` + `expectedVersion`；`409 VERSION_CONFLICT`/`ACTION_NOT_ALLOWED` 提示并重取队列；网络失败入 `outbox` 复用幂等键；成功后重取队列；适配层插件支持注入 `approvalProvider`，`dev-mock-host --approvals` 注入 2 条示例审批
+- **Backend M0（PR Agent 后端骨架）**：新建 `backend/`（Node ≥ 22 ESM 零依赖）；`auralink-config.json` schema 校验 + 敏感键拒绝 + `config-history` 快照原子保存；traceId JSON 行日志（脱敏）；`/health` 四检查项；`/metrics` 计数器注册表；`agent-memory/` 初始化；CI 新增 backend job；测试 21/21（见 `acceptance-backend-M0.md`）
+- **v0.9「可观测打通」**：`HostApi` 请求带 `X-Trace-Id` 并解析响应头 traceId；适配层沿用/重生成 + 响应头回传 + 可选请求日志；local audit v2（`trace_id`，`ALTER TABLE` 保留旧记录）；本地审计只读页（类型/时间筛选 + 文本导出）；「我的」后端 `/health` 四项分项展示与地址持久化（见 `SPEC-v0.9.md` / `acceptance-v0.9.md`）
+- **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`/events`（快照差分 + 游标）、`/approvals*`（注入提供方）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）、`POST /tasks/{id}/messages`；Bearer 鉴权 + 版本协商 + 幂等回执 24h
+- **测试**：JVM 39/39、契约 22/22、适配层 31/31、后端 21/21
+- **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/acceptance v0.1–v0.8、plan v0.1–v0.3、tasks v0.1–v0.4、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
 - **构建**：本地工具链（JDK 17 + SDK 35 + Gradle 8.9 + qemu aapt2）可产 debug/release；CI（契约测试 + 单测 + APK）/ Release（tag 触发、签名可选、SHA256）
 
 ## 本地验证（2026-12-21）
 
 - `tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 53s，41 任务全量执行
-- JVM 单测 23/23；契约 21/21；适配层 24/24
+- JVM 单测 27/27；契约 21/21；适配层 26/26
 - **v0.4 数据层**：SQLite `hosts/audit/outbox`（`LocalDb.kt`），旧 SharedPreferences 自动迁移；「我的」Tab 列主机并切换
-- 全量复跑（2026-12-22）：JVM 23/23、契约 21/21、适配层 24/24；`assembleDebug` BUILD SUCCESSFUL
-- APK 0.6.1：versionCode 7 / versionName 0.6.1-debug，sha256 `08df1b125fc677ad2ab782159d6ea3cf8572aa7516d317c3b729662b4824e5c9`；JVM 27/27、契约 21/21、适配层 26/26
+- 全量复跑（2026-12-22）：JVM 27/27、契约 21/21、适配层 26/26；`assembleDebug` BUILD SUCCESSFUL
+- APK 0.6.1：versionCode 7 / versionName 0.6.1-debug，10,218,143 B，sha256 `d495d4b69854066b589232f36cdecf4fdd04fc3fed5a3f8bfcc5486643a17227`；JVM 27/27、契约 21/21、适配层 26/26
 - 真机安装与验收仍未完成：`phone_sh` 后端不可用（Shizuku 未启动）、手机控制白名单为空
 
 - 工程镜像：`/sdcard/dsh/AuraLink`（122 文件，逐文件哈希一致）；`tools/sync-shared.sh pull` 可一步恢复
 - 共享存储构建已验证：`--src /sdcard/dsh/AuraLink :app:assembleDebug` → BUILD SUCCESSFUL 14s，产物 `AuraLink-0.6.1-debug.apk`（sha256 `08df1b12…e5c9`）
-- 全量复验（2026-12-22）：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL 20s；JVM 27/27、契约 21/21、适配层 26/26
+- 全量复验（2026-12-22 · v0.6.1）：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL 20s；JVM 27/27、契约 21/21、适配层 26/26
+- 全量重建（2026-12-22 · v0.6.1）：同一命令追加 `--rerun-tasks` → BUILD SUCCESSFUL 40s，41 个任务全部 executed（无 UP-TO-DATE）；JVM 27/27（HealthProbe 4 + HostApi 19 + HostUrl 4）、契约 21/21、适配层 26/26；APK 10,218,143 B，sha256 `d495d4b6…7227`
+- 全量重建（2026-12-22 · v0.7.0）：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 36s，41 个任务全部 executed；JVM 36/36（EventFeed 7 + HostApi 21 + HealthProbe 4 + HostUrl 4）、契约 21/21、适配层 29/29；APK versionCode 8 / 0.7.0-debug，10,218,143 B，sha256 `154a23eb…b77d`
+- 可复现性复验（2026-12-22 · v0.7.0）：`tools/build-android-local.sh clean :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL 15s（42 任务，20 executed / 22 from cache）；JVM 36/36（7+4+21+4，failures 0）；APK 10,218,143 B 且 sha256 与上条**完全一致**（字节级可复现），证明安装说明里的构建路径可重复
+- 全量重建（2026-12-22 · v0.8.0）：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 43s，41 个任务全部 executed；JVM 37/37（EventFeed 7 + HostApi 22 + HealthProbe 4 + HostUrl 4）、契约 22/22、适配层 30/30；APK versionCode 9 / 0.8.0-debug，10,234,527 B，sha256 `9a583c87…7793`
 - 镜像一致性（2026-12-22）：手机侧镜像目录随仓库一并更名为 `/sdcard/dsh/AuraLink`，`tools/sync-shared.sh diff` → 一致（122 个文件）；顺带修掉该脚本 diff 误把 `.git` 算作差异的问题
 - GitHub（2026-12-22）：远端 `https://github.com/v6r5/AuraLink.git`；PAT 具备 Contents: RW（`perms.push=true`，此前 403 已解决）；`main` 已推送并建立跟踪，本地 HEAD 与远端同为 `d6f7d6f`
 
 ## 等待用户
 
-1. GitHub 仓库已存在（`v6r5/AuraLink`，private、空），远端与凭据已配好；**还差可写 token**：fine-grained PAT 需勾选 Contents: Read and write + Workflows: Read and write。
-2. 可写 PAT 写入 `/sdcard/dsh/.secrets/github-token`；`v6r5/AuraLink` 写入 `/sdcard/dsh/.secrets/github-repo`（该目录目前为空，凭据暂存在 `~/.git-credentials`）。
-3. 回一句「推」→ `node tools/push-to-github.mjs "feat: v0.3 write path"`，看 Actions 产物。
-4. 真机安装：手机文件管理器点 `/sdcard/dsh/dist/AuraLink-0.3.0-debug.apk`，或启动 Shizuku 后我用 `pm install`。
-5. （可选）备份 profile 并同意后，把 `adapters/auralink-host-adapter` 装进 DSH profile → 真机用 `http://127.0.0.1:3080` + 设备 token 连真实宿主，端到端验派活。
-6. 拍板 `DEPLOYMENT-GUIDE.md` 里的两项：**多 host 管理**与**扫码配对**是否进 v0.4（配对需契约 minor）。
+1. GitHub 远端与凭据已就绪（`v6r5/AuraLink`，PAT 含 Contents: RW）；`main` 已推送，**v0.8 改动仍未提交**。
+2. 回一句「提交」→ 只提交本地；回「推」→ 提交后 `node tools/push-to-github.mjs "feat: v0.8 approvals"`，看 Actions 产物。
+3. 真机安装：手机文件管理器点 `/sdcard/dsh/dist/AuraLink-0.8.0-debug.apk`，或启动 Shizuku 后我用 `pm install`。
+4. （可选）备份 profile 并同意后，把 `adapters/auralink-host-adapter` 装进 DSH profile → 真机用 `http://127.0.0.1:3080` + 设备 token 连真实宿主，端到端验派活。
+5. 拍板 `DEPLOYMENT-GUIDE.md` 里的两项：**多 host 管理**与**扫码配对**是否进 v0.8（配对需契约 minor）。
 
-## 下一步（v0.4 候选）
+## 下一步（v0.8 候选）
 
 - 多 host 管理（连接列表 + 切换 + 每 host 独立 token，O6）
-- `GET /events` 游标事件端点 + 打开页面增量刷新 + `gap` 全量重取（A19/O8）
+- 真机端到端验收：安装 0.8.0 连真实宿主/`dev-mock-host --approvals`，验证审批队列与事件流增量（`phone_sh` 当前不可用）
 - 任务详情四视图、DAG 只读与校验（契约已有 `POST /dag/validate`）
 - 桌宠 P0（页面内悬浮，情绪只投影 `dsh-world-core`）
 - token 迁 Android Keystore（A8/O3）

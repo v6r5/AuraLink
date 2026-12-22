@@ -40,6 +40,15 @@ const TASK_ACTIONS = new Set(['pause', 'resume', 'stop']);
 const TASK_MESSAGE_FIELDS = new Set(['text', 'mode']);
 const MAX_MESSAGE_CHARS = 4000;
 
+const APPROVAL_DECISION_FIELDS = new Set(['decision', 'reason', 'expectedVersion']);
+const APPROVAL_DECISIONS = new Set(['approve', 'reject']);
+const MAX_REASON_CHARS = 1000;
+
+/** /events 内存事件流上限（超出后最早的事件被淘汰，游标落到淘汰区即 gap）。 */
+const EVENT_LOG_MAX = 500;
+const EVENT_LIMIT_DEFAULT = 50;
+const EVENT_LIMIT_MAX = 100;
+
 /** 稳定指纹：同一组字段无论键序都得到同一 sha256。 */
 function fingerprintOf(value) {
     const canonical = (input) => {
@@ -115,7 +124,7 @@ function normalizeTokens(tokens) {
     return map;
 }
 
-function capabilityTable(checkedAt, supported, writable = new Set()) {
+function capabilityTable(checkedAt, supported, writable = new Set(), unavailableReasons = new Map()) {
     const build = (defs) => {
         const table = {};
         for (const [key, def] of Object.entries(defs)) {
@@ -124,7 +133,7 @@ function capabilityTable(checkedAt, supported, writable = new Set()) {
                 status: ready ? 'ready' : 'unavailable',
                 writable: ready && writable.has(key),
                 source: 'auralink-host-adapter',
-                reasons: ready ? [] : ['UNSUPPORTED'],
+                reasons: ready ? [] : [unavailableReasons.get(key) || 'UNSUPPORTED'],
                 checkedAt
             };
             if (def.subcapabilities) {
@@ -147,6 +156,7 @@ export function createAdapterHandler(options = {}) {
     const hostName = options.hostName || 'DSH 本机宿主';
     const dshVersion = options.dshVersion || 'unknown';
     const adapterVersion = options.adapterVersion || '0.0.0';
+    const requestLogger = typeof options.logger === 'function' ? options.logger : null;
     const tokenScopes = normalizeTokens(options.tokens);
     const services = options.services || {};
     const sessionQuery =
@@ -160,14 +170,34 @@ export function createAdapterHandler(options = {}) {
         typeof services.sessionController.prompt === 'function'
             ? services.sessionController
             : null;
+    // 审批提供方由宿主注入；未注入时能力恒 unavailable + NO_PROVIDER（不画假队列）。
+    const approvalProvider =
+        services.approvalProvider &&
+        typeof services.approvalProvider.list === 'function' &&
+        typeof services.approvalProvider.get === 'function' &&
+        typeof services.approvalProvider.decide === 'function'
+            ? services.approvalProvider
+            : null;
+
     const supported = new Set();
     const writable = new Set();
-    if (sessionQuery) supported.add('tasks');
+    const unavailableReasons = new Map();
+    if (sessionQuery) {
+        supported.add('tasks');
+        // 事件流由会话快照差分推导，因此与 tasks 同源可用。
+        supported.add('events');
+    }
     if (sessionController) {
         supported.add('dispatch');
         writable.add('dispatch');
         // 任务动作（停止 = 取消当前回合）是 tasks 能力的写侧。
         writable.add('tasks');
+    }
+    if (approvalProvider) {
+        supported.add('approvals');
+        writable.add('approvals');
+    } else {
+        unavailableReasons.set('approvals', 'NO_PROVIDER');
     }
     const getDependencies =
         typeof options.getDependencies === 'function'
@@ -647,7 +677,291 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, payload);
     };
 
+    // ---------- 事件流：会话快照差分（GET /events） ----------
+    const eventLog = [];
+    let eventSeq = 0;
+    let eventDroppedThrough = 0;
+    let eventBaseline = null;
+
+    const recordEvent = (type, payload) => {
+        eventSeq += 1;
+        eventLog.push({ id: `ev-${eventSeq}`, seq: eventSeq, type, at: now(), payload });
+        while (eventLog.length > EVENT_LOG_MAX) {
+            const dropped = eventLog.shift();
+            eventDroppedThrough = dropped.seq;
+        }
+    };
+
+    /**
+     * 把当前会话列表与上一次快照对比，产出 created/updated/removed 事件。
+     * 首次调用只建基线：存量任务不当作「新事件」刷屏（客户端本来先从 /tasks 取全量）。
+     */
+    const syncEvents = async () => {
+        const records = await sessionQuery.listSessions();
+        const next = new Map();
+        for (const record of records || []) {
+            const id = record?.header?.id;
+            if (typeof id === 'string' && id) next.set(id, sessionStatus(record));
+        }
+        if (eventBaseline === null) {
+            eventBaseline = next;
+            return;
+        }
+        for (const [id, status] of next) {
+            const previous = eventBaseline.get(id);
+            if (previous === undefined) {
+                recordEvent('task.created', { taskId: id, status });
+            } else if (previous !== status) {
+                recordEvent('task.updated', { taskId: id, status, previousStatus: previous });
+            }
+        }
+        for (const id of eventBaseline.keys()) {
+            if (!next.has(id)) recordEvent('task.removed', { taskId: id });
+        }
+        eventBaseline = next;
+    };
+
+    const handleEvents = async (res, url) => {
+        if (!sessionQuery) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主未接入会话查询，无法提供事件流', {
+                reason: 'UNSUPPORTED'
+            });
+        }
+        const query = url.searchParams;
+        let limit = EVENT_LIMIT_DEFAULT;
+        const limitRaw = query.get('limit');
+        if (limitRaw !== null) {
+            if (!/^\d+$/.test(limitRaw) || Number(limitRaw) < 1) {
+                return sendError(res, 400, 'VALIDATION_FAILED', 'limit 必须是正整数', { reason: 'INVALID_LIMIT' });
+            }
+            limit = Math.min(Number(limitRaw), EVENT_LIMIT_MAX);
+        }
+        const cursorRaw = query.get('cursor');
+        let from = 0;
+        if (cursorRaw !== null) {
+            const match = /^ev:(\d+)$/.exec(cursorRaw);
+            if (!match) {
+                return sendError(res, 400, 'VALIDATION_FAILED', '游标非法或已过期', { reason: 'INVALID_CURSOR' });
+            }
+            from = Number(match[1]);
+        }
+        try {
+            await syncEvents();
+        } catch (error) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取宿主会话失败', {
+                reason: error?.code || 'UPSTREAM_ERROR'
+            });
+        }
+
+        let gap = false;
+        if (cursorRaw === null) {
+            // 首次调用：基线刚建立，没有增量可给。
+            from = eventSeq;
+        } else if (from < eventDroppedThrough || from > eventSeq) {
+            // 游标落在已淘汰区间，或适配层重启后 seq 归零：都按断档处理，让客户端全量重取。
+            gap = true;
+            from = eventDroppedThrough;
+        }
+        const pending = eventLog.filter((event) => event.seq > from).slice(0, limit);
+        const lastSeq = pending.length > 0 ? pending[pending.length - 1].seq : Math.max(from, eventDroppedThrough);
+        const events = pending.map(({ seq, ...rest }) => rest);
+        return send(
+            res,
+            200,
+            envelope({ events, nextCursor: `ev:${lastSeq}`, gap }, availability('ready', [], 'sessionQuery'))
+        );
+    };
+
+    // ---------- 审批队列与决定（GET/POST /approvals*） ----------
+    const noProvider = (res) =>
+        sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有审批提供方', { reason: 'NO_PROVIDER' });
+
+    /** 只保留契约里确实定义过的字段，避免把宿主内部结构透给 App。 */
+    const normalizeApproval = (raw) => {
+        if (!raw || typeof raw !== 'object') return null;
+        if (typeof raw.id !== 'string' || !raw.id) return null;
+        const version = Number(raw.version);
+        if (!Number.isInteger(version) || version < 0) return null;
+        const approval = {
+            id: raw.id,
+            status: typeof raw.status === 'string' && raw.status ? raw.status : 'pending',
+            version
+        };
+        for (const field of ['taskId', 'title', 'subject', 'requestedBy', 'summary']) {
+            if (typeof raw[field] === 'string' && raw[field]) approval[field] = raw[field];
+        }
+        for (const field of ['createdAt', 'updatedAt', 'expiresAt']) {
+            const value = iso(raw[field]);
+            if (value) approval[field] = value;
+        }
+        if (typeof raw.decision === 'string' && raw.decision) approval.decision = raw.decision;
+        if (typeof raw.reason === 'string' && raw.reason) approval.reason = raw.reason;
+        return approval;
+    };
+
+    const handleApprovals = async (res) => {
+        if (!approvalProvider) return noProvider(res);
+        let items;
+        try {
+            items = await approvalProvider.list();
+        } catch (error) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取审批队列失败', {
+                reason: error?.code || 'UPSTREAM_ERROR'
+            });
+        }
+        const normalized = (Array.isArray(items) ? items : []).map(normalizeApproval).filter(Boolean);
+        return send(res, 200, envelope({ items: normalized }, availability('ready', [], 'approvalProvider')));
+    };
+
+    const handleApprovalDetail = async (res, approvalId) => {
+        if (!approvalProvider) return noProvider(res);
+        let raw;
+        try {
+            raw = await approvalProvider.get(approvalId);
+        } catch (error) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取审批失败', {
+                reason: error?.code || 'UPSTREAM_ERROR'
+            });
+        }
+        if (!raw) return sendError(res, 404, 'NOT_FOUND', '审批不存在');
+        const approval = normalizeApproval(raw);
+        if (!approval) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '审批提供方返回的数据缺 id/version');
+        }
+        return send(res, 200, envelope({ approval }, availability('ready', [], 'approvalProvider')));
+    };
+
+    const handleApprovalDecision = async (req, res, scope, approvalId) => {
+        if (rejectScope(res, scope)) return;
+        if (!approvalProvider) return noProvider(res);
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+
+        let body;
+        try {
+            body = await readJsonBody(req);
+        } catch (error) {
+            return sendError(res, 400, 'VALIDATION_FAILED', error.message, {
+                reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY'
+            });
+        }
+        const unknown = Object.keys(body).find((field) => !APPROVAL_DECISION_FIELDS.has(field));
+        if (unknown) {
+            return sendError(res, 400, 'UNSUPPORTED_FIELD', `宿主未受理字段：${unknown}`, { field: unknown });
+        }
+        const decision = body.decision;
+        if (!APPROVAL_DECISIONS.has(decision)) {
+            return sendError(res, 400, 'VALIDATION_FAILED', 'decision 必须是 approve|reject', {
+                reason: 'INVALID_DECISION'
+            });
+        }
+        const expectedVersion = body.expectedVersion;
+        if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+            return sendError(res, 400, 'VALIDATION_FAILED', '缺少或非法的 expectedVersion', {
+                reason: 'EXPECTED_VERSION_REQUIRED'
+            });
+        }
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (decision === 'reject' && !reason) {
+            return sendError(res, 400, 'VALIDATION_FAILED', 'reject 必须填写 reason', { reason: 'REASON_REQUIRED' });
+        }
+        if (reason.length > MAX_REASON_CHARS) {
+            return sendError(res, 400, 'VALIDATION_FAILED', `reason 超过 ${MAX_REASON_CHARS} 字`, {
+                reason: 'REASON_TOO_LONG'
+            });
+        }
+
+        const fingerprint = fingerprintOf({
+            endpoint: 'POST /approvals/decision',
+            approvalId,
+            decision,
+            reason,
+            expectedVersion
+        });
+        if (replay(res, key, fingerprint)) return;
+
+        let current;
+        try {
+            current = await approvalProvider.get(approvalId);
+        } catch (error) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取审批失败', {
+                reason: error?.code || 'UPSTREAM_ERROR'
+            });
+        }
+        if (!current) return sendError(res, 404, 'NOT_FOUND', '审批不存在');
+        const approval = normalizeApproval(current);
+        if (!approval) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '审批提供方返回的数据缺 id/version');
+        }
+        if (approval.version !== expectedVersion) {
+            return sendError(res, 409, 'CONFLICT', '审批已变化，请刷新后重试', {
+                reason: 'VERSION_CONFLICT',
+                currentVersion: approval.version
+            });
+        }
+        if (approval.status !== 'pending') {
+            return sendError(res, 409, 'CONFLICT', '审批已结束，不能再做决定', {
+                reason: 'ACTION_NOT_ALLOWED',
+                status: approval.status
+            });
+        }
+
+        let decided;
+        try {
+            decided = await approvalProvider.decide(approvalId, {
+                decision,
+                expectedVersion,
+                ...(reason ? { reason } : {})
+            });
+        } catch (error) {
+            if (error?.code === 'VERSION_CONFLICT') {
+                return sendError(res, 409, 'CONFLICT', '审批已变化，请刷新后重试', {
+                    reason: 'VERSION_CONFLICT',
+                    currentVersion: error.currentVersion
+                });
+            }
+            if (error?.code === 'ACTION_NOT_ALLOWED') {
+                return sendError(res, 409, 'CONFLICT', '审批已结束，不能再做决定', { reason: 'ACTION_NOT_ALLOWED' });
+            }
+            if (error?.code === 'NOT_FOUND') {
+                return sendError(res, 404, 'NOT_FOUND', '审批不存在');
+            }
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '审批决定未被受理', {
+                reason: error?.code || 'UPSTREAM_ERROR'
+            });
+        }
+        const updated = normalizeApproval(decided);
+        if (!updated) {
+            // 宿主没回可信状态就不写回执，让客户端重试/刷新而不是显示假成功。
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '审批提供方未返回可用的审批状态');
+        }
+        const payload = envelope(
+            { approvalId, decision, status: updated.status, approvalVersion: updated.version },
+            availability('ready', [], 'approvalProvider')
+        );
+        remember(key, fingerprint, 200, payload);
+        return send(res, 200, payload);
+    };
+
     return async function adapterHandler(req, res) {
+        const rawTrace = req.headers['x-trace-id'];
+        const traceId =
+            typeof rawTrace === 'string' && /^[A-Za-z0-9._-]{8,64}$/.test(rawTrace.trim())
+                ? rawTrace.trim()
+                : randomUUID();
+        res.setHeader('x-trace-id', traceId);
+        if (requestLogger) {
+            try {
+                requestLogger({
+                    event: 'adapter.request',
+                    traceId,
+                    method: req.method || 'GET',
+                    path: req.url || '/'
+                });
+            } catch {
+                // 日志失败不影响请求处理，也不把内部异常返回给客户端。
+            }
+        }
         try {
             const url = new URL(req.url || '/', 'http://localhost');
             const pathname = url.pathname;
@@ -688,7 +1002,7 @@ export function createAdapterHandler(options = {}) {
                             dshVersion,
                             adapterVersion,
                             contract: { major: Number(CONTRACT_MAJOR), minor: Number(SCHEMA_VERSION.split('.')[1]) },
-                            capabilities: capabilityTable(checkedAt, supported, writable)
+                            capabilities: capabilityTable(checkedAt, supported, writable, unavailableReasons)
                         },
                         {
                             status: 'ready',
@@ -746,6 +1060,32 @@ export function createAdapterHandler(options = {}) {
                     return sendError(res, 400, 'VALIDATION_FAILED', 'taskId 编码非法');
                 }
                 return handleTaskAction(req, res, scope, taskId);
+            }
+
+            // 4b) 事件流与审批（v0.7）
+            if (method === 'GET' && path === '/events') {
+                return handleEvents(res, url);
+            }
+            if (method === 'GET' && path === '/approvals') {
+                return handleApprovals(res);
+            }
+            if (method === 'GET' && /^\/approvals\/[^/]+$/.test(path)) {
+                let approvalId;
+                try {
+                    approvalId = decodeURIComponent(path.slice('/approvals/'.length));
+                } catch {
+                    return sendError(res, 400, 'VALIDATION_FAILED', 'approvalId 编码非法');
+                }
+                return handleApprovalDetail(res, approvalId);
+            }
+            if (method === 'POST' && /^\/approvals\/[^/]+\/decision$/.test(path)) {
+                let approvalId;
+                try {
+                    approvalId = decodeURIComponent(path.slice('/approvals/'.length, -'/decision'.length));
+                } catch {
+                    return sendError(res, 400, 'VALIDATION_FAILED', 'approvalId 编码非法');
+                }
+                return handleApprovalDecision(req, res, scope, approvalId);
             }
 
             // 5) 已知但未实现的契约端点：鉴权作用域 → 503 + 原因码

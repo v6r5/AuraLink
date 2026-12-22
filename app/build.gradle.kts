@@ -16,8 +16,8 @@ android {
         applicationId = "dev.auralink"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("APP_VERSION_CODE") ?: "7").toInt()
-        versionName = (System.getenv("APP_VERSION_NAME") ?: "0.6.1")
+        versionCode = (System.getenv("APP_VERSION_CODE") ?: "10").toInt()
+        versionName = (System.getenv("APP_VERSION_NAME") ?: "0.9.0")
         vectorDrawables { useSupportLibrary = true }
     }
 

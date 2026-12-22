@@ -4,7 +4,7 @@
 
 **最终目标**：可视化工作台 · 记忆引擎 · 桌宠世界 · vibecoding · SDD 规范驱动开发 · GitHub 管理。
 
-**当前状态**：`v0.6.1-debug` —— 只读投影 + 写路径（派活 / 停止 / 审批 / 对话）+ 多主机与本地审计 + 断网入队 + **前端双模式（原生 / DSH 原生 Web）+ 前台健康探测**。详见 [docs/STATUS.md](docs/STATUS.md)、[docs/SPEC-v0.6.md](docs/SPEC-v0.6.md)。
+**当前状态**：`v0.9.0-debug` —— 只读投影 + 写路径（派活 / 停止 / 审批 / 对话）+ 多主机与本地审计 + 断网入队 + 前端双模式（原生 / DSH 原生 Web）+ 前台健康探测 + 事件流增量刷新（`GET /events` 游标）+ 审批队列 + **traceId 全链路 / 本地审计查看 / 后端 `/health` 分项**；PR Agent 后端 M0 已实现。详见 [docs/STATUS.md](docs/STATUS.md)、[docs/SPEC-v0.9.md](docs/SPEC-v0.9.md)。
 
 **边界**：本仓库只做**原生控制台**（Kotlin + Compose，默认原生壳；可选内置 WebView 承载宿主 Web，ADR 0005 / A24，D7 已部分撤销），沙箱部署 / Gecko 内核 / 开机自启属一体式方案（DSHBox 口径，A20），两者共用 `/host-adapter/v1`。手机侧完整使用链条见 [docs/DEPLOYMENT-GUIDE.md](docs/DEPLOYMENT-GUIDE.md)。
 
@@ -20,6 +20,9 @@
 - v0.4：多主机（SQLite `hosts` 分组 / 网络标签 / 最近状态）+ 一键切换 + 本地审计 `audit` + 待发队列 `outbox` + 旧偏好自动迁移
 - v0.5：前端承载（原生 / DSH 原生 Web）+ 前台健康探测（指数退避、离线横幅）+ 本机 / 远程徽标
 - v0.6：自研对话面板（追加消息带幂等键）+ 断网入队（派活 / 动作 / 审批 / 对话）+ 契约 `POST /tasks/{taskId}/messages`
+- v0.7：事件流增量刷新（`GET /events` 游标、`gap` 断档提示 + 全量重取、最近活动卡片）+ 适配层事件差分与审批提供方注入
+- v0.8：收件箱顶部「待审批」队列（能力门禁、无 provider 显示 `NO_PROVIDER`、点选展开同意/拒绝、冲突重取、离线入队）；适配层插件支持注入 `approvalProvider`，`dev-mock-host --approvals` 演示
+- v0.9：traceId 全链路（App→适配层→后端）、本地审计只读页（类型/时间筛选+文本导出）、「我的」后端 `/health` 分项展示
 - 保存连接、重试、更换主机、断开连接
 
 ## 明确不做（当前）
@@ -35,7 +38,8 @@
 
 ```
 app/                 Android 应用（Compose）
-adapters/            宿主侧 DSH 插件（auralink-host-adapter：/meta + /health）
+backend/             PR Agent 后端（Node ≥ 22 ESM 零依赖，M0 骨架：/health、/metrics、traceId 日志、配置校验）
+adapters/            宿主侧 DSH 插件（auralink-host-adapter：契约 47 端点已接线 6 组 —— meta/health/tasks/dispatch/actions/approvals/events，其余按契约 503 降级）
 contract-v1/         宿主适配契约 v1 + 契约测试 + 假宿主
 docs/                宪法、决定表、版本规范（SPEC）、验收、ADR
 templates/sdd/       SDD 模板（spec / plan / tasks / acceptance）
@@ -50,6 +54,8 @@ tools/               辅助脚本（如无 git 时的 GitHub 发布脚本）
 1. 推到 `main` → `.github/workflows/ci.yml` 跑契约测试 + 单元测试 + `assembleDebug`，产出 artifact `app-debug`。
 2. 打 tag `v*` → `.github/workflows/release.yml` 构建并创建 GitHub Release，附 APK 与 SHA256。
 3. Release 签名密钥通过仓库 Secrets 注入（`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`）；未配置时回退 debug 签名，仅供内测安装。
+
+环境要求：JDK 17 / Android SDK 35 / Gradle 8.9 / Node ≥ 22。纯 Node 部分（契约 22 条 + 适配层 31 条 + 后端 21 条）不需要 Android 工具链；仓库不带 `gradlew`，本地构建统一走 `tools/build-android-local.sh`（自动注入 `/root/toolchain`，缺件时脚本直接报错退出）。完整步骤见 [docs/INSTALL.md](docs/INSTALL.md)。
 
 本地容器也有一套可用工具链（`/root/toolchain`：JDK 17 + Android SDK 35 + Gradle 8.9）；
 arm64 上用 `qemu-x86_64-static` 跑 Google 的 x86_64 `aapt2`，由脚本自动注入 override：
@@ -72,6 +78,14 @@ node --test contract-v1/tests/contract.test.mjs
 node --test adapters/auralink-host-adapter/test/*.test.mjs
 ```
 
+## 安装
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+本容器内 `adb` 不可用（platform-tools 为 x86_64），请在电脑侧执行，或把 APK 拷到手机用文件管理器安装（首次需允许「未知来源」）。详见 [docs/INSTALL.md](docs/INSTALL.md) §5。
+
 ## 连接宿主
 
 1. 宿主侧安装并启用 host-adapter 插件（`/host-adapter/v1` 可用）。
@@ -84,11 +98,17 @@ node --test adapters/auralink-host-adapter/test/*.test.mjs
 - [docs/DECISIONS.md](docs/DECISIONS.md) —— 决定表（D0–D12 + 本 App 的决定）
 - [docs/STATUS.md](docs/STATUS.md) —— 当前版本、验证证据、待用户拍板项
 - [docs/SPEC-v0.3.md](docs/SPEC-v0.3.md) —— 写路径规格与验收项（v0.1/v0.2 同名文件保留）
+- [docs/SPEC-v0.9.md](docs/SPEC-v0.9.md) / [docs/acceptance-v0.9.md](docs/acceptance-v0.9.md) —— 可观测打通（traceId / 本地审计 / 后端 health）
 - [docs/SPEC-adapter-v0.3.md](docs/SPEC-adapter-v0.3.md) —— 适配层写端点实现说明
 - [docs/DEPLOYMENT-GUIDE.md](docs/DEPLOYMENT-GUIDE.md) —— 手机端安装/权限/配对/保活/运维
 - [docs/UPGRADE-GUIDE.md](docs/UPGRADE-GUIDE.md) —— 升级、备份、回滚（三条升级线）
 - [docs/MAINTENANCE-CHECKLIST.md](docs/MAINTENANCE-CHECKLIST.md) —— 月度维护清单（备份→更新→验证→清理→保活→回滚）
 - [docs/GAP-BACKLOG.md](docs/GAP-BACKLOG.md) —— 缺口总表（G-01…G-49，分类 C/D/B/A，跨册 P0 与路线图）
+- [docs/HARDENING-GAP-ROADMAP.md](docs/HARDENING-GAP-ROADMAP.md) —— 生产化加固清单（运维/权限/熔断/安全/发布/App/灾备/文档）逐条差距与排期
+- [docs/SPEC-backend-M0.md](docs/SPEC-backend-M0.md) —— PR Agent 后端 M0 规格（骨架/配置/日志/健康/指标/CI）
+- [docs/acceptance-backend-M0.md](docs/acceptance-backend-M0.md) —— 后端 M0 验收证据（21 条测试 + 冒烟记录）
+- [backend/README.md](backend/README.md) —— 后端启动、环境变量、接口与配置说明
+- [docs/ROADMAP-overall.md](docs/ROADMAP-overall.md) —— 整体方案排期（v0.9→v1.0 + 后端 M0–M3 + 文档/发布）
 - [docs/RUNBOOK-SELFCHECK.md](docs/RUNBOOK-SELFCHECK.md) —— 排障手册（自检 → 隔离 patch → 深度修复 → 清数据/重装）
 - [docs/CUSTOM-FRONTEND.md](docs/CUSTOM-FRONTEND.md) —— 自定义宿主前端（CSS 主题／UI 插件／独立 SPA 及其维护分工）
 - [docs/PRODUCT-PAGES.md](docs/PRODUCT-PAGES.md) —— 六页功能清单的原生/外壳归属（含 WebView 分叉）

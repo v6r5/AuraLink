@@ -423,3 +423,76 @@ test('假宿主：Vibecoding 模板响应符合外壳', async () => {
   assert.equal(validateEnvelope(spec, 'vibecoding-templates', tpl.json).ok, true);
   assert.equal(tpl.json.data.templates[0].id, 'vibe-default@1');
 });
+
+test('假宿主：默认无审批 provider 保持 503，注入后才启用队列与决定', async () => {
+  const off = await api('GET', '/approvals');
+  assert.equal(off.status, 503);
+  assert.equal(off.json.error.details.reason, 'NO_PROVIDER');
+  const metaOff = await api('GET', '/meta');
+  assert.equal(metaOff.json.data.capabilities.approvals.status, 'unavailable');
+  assert.deepEqual(metaOff.json.data.capabilities.approvals.reasons, ['NO_PROVIDER']);
+
+  const store = new Map([
+    ['ap-1', { id: 'ap-1', title: '发布到生产', taskId: 't1', status: 'pending', version: 1, createdAt: '2026-12-22T00:00:00.000Z' }]
+  ]);
+  const approvals = {
+    list: async () => [...store.values()],
+    get: async (id) => store.get(id) ?? null,
+    decide: async (id, { decision, reason, expectedVersion }) => {
+      const current = store.get(id);
+      if(!current){ const e = new Error('missing'); e.code = 'NOT_FOUND'; throw e; }
+      if(current.status !== 'pending'){ const e = new Error('ended'); e.code = 'ACTION_NOT_ALLOWED'; throw e; }
+      if(current.version !== expectedVersion){ const e = new Error('stale'); e.code = 'VERSION_CONFLICT'; e.currentVersion = current.version; throw e; }
+      const next = { ...current, status: decision === 'approve' ? 'approved' : 'rejected', version: current.version + 1, decision, ...(reason ? { reason } : {}) };
+      store.set(id, next);
+      return next;
+    }
+  };
+  const host2 = await startMockHost({ approvals });
+  const call = (method, path, { token = host2.readToken, key, body } = {}) =>
+    fetch(host2.baseUrl + path, {
+      method,
+      headers: {
+        authorization: 'Bearer ' + token,
+        'x-contract-version': '1.0',
+        ...(key ? { 'idempotency-key': key } : {}),
+        ...(body ? { 'content-type': 'application/json' } : {})
+      },
+      ...(body ? { body: JSON.stringify(body) } : {})
+    });
+  try {
+    const meta = await (await call('GET', '/meta')).json();
+    assert.equal(meta.data.capabilities.approvals.status, 'ready');
+    assert.equal(meta.data.capabilities.approvals.writable, true);
+
+    const list = await (await call('GET', '/approvals')).json();
+    assert.equal(list.data.items.length, 1);
+    assert.equal(list.data.items[0].title, '发布到生产');
+    assert.equal(validateEnvelope(spec, 'approvals', list).ok, true);
+
+    const missingKey = await call('POST', '/approvals/ap-1/decision', { token: host2.writeToken, body: { decision: 'approve', expectedVersion: 1 } });
+    assert.equal(missingKey.status, 400);
+
+    const conflict = await call('POST', '/approvals/ap-1/decision', {
+      token: host2.writeToken, key: 'mock-ap-1', body: { decision: 'approve', expectedVersion: 0 }
+    });
+    assert.equal(conflict.status, 409);
+    assert.equal((await conflict.json()).error.details.reason, 'VERSION_CONFLICT');
+
+    const ok = await call('POST', '/approvals/ap-1/decision', {
+      token: host2.writeToken, key: 'mock-ap-ok', body: { decision: 'approve', expectedVersion: 1 }
+    });
+    assert.equal(ok.status, 200);
+    const okBody = await ok.json();
+    assert.equal(okBody.data.status, 'approved');
+    assert.equal(okBody.data.approvalVersion, 2);
+
+    const replay = await call('POST', '/approvals/ap-1/decision', {
+      token: host2.writeToken, key: 'mock-ap-ok', body: { decision: 'approve', expectedVersion: 1 }
+    });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.headers.get('idempotency-replayed'), 'true');
+  } finally {
+    await host2.close();
+  }
+});

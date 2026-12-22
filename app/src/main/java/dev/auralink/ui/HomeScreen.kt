@@ -1,6 +1,11 @@
 package dev.auralink.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +21,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,16 +42,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
 import dev.auralink.data.FrontMode
 import dev.auralink.data.HostProfile
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.Capability
 import dev.auralink.data.CapabilityLabels
+import dev.auralink.data.EventLabels
+import dev.auralink.data.ApprovalItem
+import dev.auralink.data.ApprovalPage
+import dev.auralink.data.AuditEntry
+import dev.auralink.data.BackendCheck
+import dev.auralink.data.BackendHealth
 import dev.auralink.data.InboxCategory
 import dev.auralink.data.InboxItem
 import dev.auralink.data.InboxPage
@@ -91,6 +109,14 @@ fun HomeScreen(
     onDismissDispatchReceipt: () -> Unit,
     onRequestTaskAction: (String, String) -> Unit,
     onRequestApprovalDecision: (String, String, String, Int) -> Unit,
+    onRetryApprovals: () -> Unit,
+    onToggleApproval: (String) -> Unit,
+    onApprovalReasonChange: (String) -> Unit,
+    onOpenAudit: () -> Unit,
+    onCloseAudit: () -> Unit,
+    onRetryAudit: () -> Unit,
+    onBackendUrlChange: (String) -> Unit,
+    onCheckBackendHealth: () -> Unit,
     onCancelWrite: () -> Unit,
     onConfirmWrite: () -> Unit,
     onDismissWrite: () -> Unit
@@ -100,7 +126,12 @@ fun HomeScreen(
 
     Scaffold(
         floatingActionButton = {
-            if (connection is Connection.Connected && selectedTaskId == null && state.tab == 1) {
+            if (
+                connection is Connection.Connected &&
+                selectedTaskId == null &&
+                !state.auditOpen &&
+                state.tab == 1
+            ) {
                 ExtendedFloatingActionButton(
                     onClick = onOpenDispatch,
                     icon = { Text("＋", style = MaterialTheme.typography.titleLarge) },
@@ -111,14 +142,28 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    if (selectedTaskId != null) {
+                    if (state.auditOpen) {
+                        TextButton(onClick = onCloseAudit) { Text("返回") }
+                    } else if (selectedTaskId != null) {
                         TextButton(onClick = onCloseTask) { Text("返回") }
                     }
                 },
-                title = { Text(if (selectedTaskId != null) "任务详情" else "AuraLink") },
+                title = {
+                    Text(
+                        when {
+                            state.auditOpen -> "本地审计"
+                            selectedTaskId != null -> "任务详情"
+                            else -> "AuraLink"
+                        }
+                    )
+                },
                 actions = {
-                    if (connection is Connection.Connected && selectedTaskId == null) {
-                        TextButton(onClick = onRefresh) { Text("刷新") }
+                    if (connection is Connection.Connected) {
+                        if (state.auditOpen) {
+                            TextButton(onClick = onRetryAudit) { Text("刷新") }
+                        } else if (selectedTaskId == null) {
+                            TextButton(onClick = onRefresh) { Text("刷新") }
+                        }
                     }
                 }
             )
@@ -133,7 +178,9 @@ fun HomeScreen(
                 is Connection.Connecting -> CenteredStatus("正在连接主机…")
                 is Connection.Unreachable -> UnreachableView(connection, onRefresh, onEditConnection)
                 is Connection.Connected -> {
-                    if (selectedTaskId != null) {
+                    if (state.auditOpen) {
+                        AuditScreen(audit = state.audit, onRetry = onRetryAudit)
+                    } else if (selectedTaskId != null) {
                         TaskDetailView(
                             detail = state.taskDetail,
                             taskId = selectedTaskId,
@@ -158,6 +205,13 @@ fun HomeScreen(
                             onRetryTasks = onRetryTasks,
                             onLoadMoreTasks = onLoadMoreTasks,
                             onOpenTask = onOpenTask,
+                            onRetryApprovals = onRetryApprovals,
+                            onToggleApproval = onToggleApproval,
+                            onApprovalReasonChange = onApprovalReasonChange,
+                            onRequestApprovalDecision = onRequestApprovalDecision,
+                            onOpenAudit = onOpenAudit,
+                            onBackendUrlChange = onBackendUrlChange,
+                            onCheckBackendHealth = onCheckBackendHealth,
                             onEditConnection = onEditConnection,
                             onDisconnect = onDisconnect
                         )
@@ -201,6 +255,13 @@ private fun ConnectedContent(
     onRetryTasks: () -> Unit,
     onLoadMoreTasks: () -> Unit,
     onOpenTask: (String) -> Unit,
+    onRetryApprovals: () -> Unit,
+    onToggleApproval: (String) -> Unit,
+    onApprovalReasonChange: (String) -> Unit,
+    onRequestApprovalDecision: (String, String, String, Int) -> Unit,
+    onOpenAudit: () -> Unit,
+    onBackendUrlChange: (String) -> Unit,
+    onCheckBackendHealth: () -> Unit,
     onEditConnection: () -> Unit,
     onDisconnect: () -> Unit
 ) {
@@ -259,7 +320,17 @@ private fun ConnectedContent(
     }
 
     when (state.tab) {
-        0 -> InboxTab(state.inbox, onRetryInbox, onOpenTask)
+        0 -> InboxTab(
+            inbox = state.inbox,
+            approvals = state.approvals,
+            approvalUi = state.approvalUi,
+            onRetryInbox = onRetryInbox,
+            onRetryApprovals = onRetryApprovals,
+            onToggleApproval = onToggleApproval,
+            onApprovalReasonChange = onApprovalReasonChange,
+            onRequestApprovalDecision = onRequestApprovalDecision,
+            onOpenTask = onOpenTask
+        )
         1 -> TasksTab(state, onRetryTasks, onLoadMoreTasks, onOpenTask)
         else -> MineTab(
             connection = connection,
@@ -267,8 +338,13 @@ private fun ConnectedContent(
             frontMode = state.frontMode,
             outboxPending = state.outboxPending,
             onFlushOutbox = onFlushOutbox,
+            backendUrl = state.backendUrl,
+            backendHealth = state.backendHealth,
             onSwitchHost = onSwitchHost,
             onSwitchFrontMode = onSwitchFrontMode,
+            onOpenAudit = onOpenAudit,
+            onBackendUrlChange = onBackendUrlChange,
+            onCheckBackendHealth = onCheckBackendHealth,
             onEditConnection = onEditConnection,
             onDisconnect = onDisconnect
         )
@@ -280,26 +356,75 @@ private fun ConnectedContent(
 @Composable
 private fun InboxTab(
     inbox: LoadState<InboxPage>,
-    onRetry: () -> Unit,
+    approvals: LoadState<ApprovalPage>,
+    approvalUi: ApprovalUi,
+    onRetryInbox: () -> Unit,
+    onRetryApprovals: () -> Unit,
+    onToggleApproval: (String) -> Unit,
+    onApprovalReasonChange: (String) -> Unit,
+    onRequestApprovalDecision: (String, String, String, Int) -> Unit,
     onOpenTask: (String) -> Unit
 ) {
-    when (inbox) {
-        LoadState.Idle, LoadState.Loading -> CenteredStatus("加载收件箱…")
-        is LoadState.Failed -> ErrorRetryView(inbox.message, onRetry)
-        is LoadState.Ready -> {
-            val page = inbox.value
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // v0.8：收件箱 Tab 顶部固定「待审批」区，独立于收件箱自身可用性。
+        item(key = "approvals-section") {
+            ApprovalsCard(
+                approvals = approvals,
+                approvalUi = approvalUi,
+                onRetry = onRetryApprovals,
+                onToggle = onToggleApproval,
+                onReasonChange = onApprovalReasonChange,
+                onRequestDecision = onRequestApprovalDecision
+            )
+        }
+        when (inbox) {
+            LoadState.Idle, LoadState.Loading -> item(key = "inbox-loading") {
+                Text(
+                    text = "加载收件箱…",
+                    modifier = Modifier.padding(vertical = 24.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            is LoadState.Failed -> item(key = "inbox-failed") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = inbox.message,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = onRetryInbox,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text("重试")
+                    }
+                }
+            }
+
+            is LoadState.Ready -> {
+                val page = inbox.value
                 if (page.availability.status != "ready") {
-                    item {
+                    item(key = "inbox-banner") {
                         NoticeBanner("收件箱状态：${page.availability.status}${reasonSuffix(page.availability.reasons)}")
                     }
                 }
                 if (page.categories.isEmpty()) {
-                    item {
+                    item(key = "inbox-items") {
                         SectionCard("条目（${page.items.size}）") {
                             if (page.items.isEmpty()) {
                                 Text(
@@ -322,6 +447,164 @@ private fun InboxTab(
             }
         }
     }
+}
+
+@Composable
+private fun ApprovalsCard(
+    approvals: LoadState<ApprovalPage>,
+    approvalUi: ApprovalUi,
+    onRetry: () -> Unit,
+    onToggle: (String) -> Unit,
+    onReasonChange: (String) -> Unit,
+    onRequestDecision: (String, String, String, Int) -> Unit
+) {
+    SectionCard("待审批") {
+        when (approvals) {
+            LoadState.Idle, LoadState.Loading -> Text(
+                text = "加载审批队列…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            is LoadState.Failed -> {
+                Text(
+                    text = approvals.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onRetry) { Text("重试") }
+            }
+
+            is LoadState.Ready -> {
+                val page = approvals.value
+                if (page.availability.status != "ready") {
+                    Text(
+                        text = "审批队列状态：${page.availability.status}${reasonSuffix(page.availability.reasons)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor(page.availability.status)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                if (page.items.isEmpty()) {
+                    Text(
+                        text = if (page.availability.status == "ready") "没有待审批" else "没有可显示的审批（状态：${page.availability.status}）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    page.items.forEach { item ->
+                        ApprovalRow(
+                            item = item,
+                            approvalUi = approvalUi,
+                            expanded = approvalUi.expandedId == item.id,
+                            onToggle = onToggle,
+                            onReasonChange = onReasonChange,
+                            onRequestDecision = onRequestDecision
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApprovalRow(
+    item: ApprovalItem,
+    approvalUi: ApprovalUi,
+    expanded: Boolean,
+    onToggle: (String) -> Unit,
+    onReasonChange: (String) -> Unit,
+    onRequestDecision: (String, String, String, Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle(item.id) }
+            .padding(vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = item.title.ifBlank { "（无标题审批）" },
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = approvalStatusLabel(item.status),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (item.status == "pending") {
+                    MaterialTheme.colorScheme.tertiary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+        val meta = buildList {
+            item.taskId?.let { add("task $it") }
+            add("v${item.version}")
+            item.requestedBy?.let { add(it) }
+            item.createdAt?.let { add(it) }
+        }.joinToString(" · ")
+        Text(
+            text = meta,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        item.summary?.let { summary ->
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(8.dp))
+            if (item.status != "pending") {
+                Text(
+                    text = "该审批已结束（${item.status}），不能再操作",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                OutlinedTextField(
+                    value = approvalUi.reason,
+                    onValueChange = onReasonChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("拒绝理由（拒绝时必填，≤1000 字）") },
+                    minLines = 1,
+                    maxLines = 4
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onRequestDecision(item.id, "approve", "", item.version) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("同意")
+                    }
+                    OutlinedButton(
+                        onClick = { onRequestDecision(item.id, "reject", approvalUi.reason, item.version) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("拒绝")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun approvalStatusLabel(status: String): String = when (status) {
+    "pending" -> "待审批"
+    "approved" -> "已同意"
+    "rejected" -> "已拒绝"
+    "cancelled", "canceled" -> "已取消"
+    "expired" -> "已过期"
+    else -> status
 }
 
 @Composable
@@ -403,6 +686,41 @@ private fun TasksTab(
                 if (page.availability.status != "ready") {
                     item {
                         NoticeBanner("任务状态：${page.availability.status}${reasonSuffix(page.availability.reasons)}")
+                    }
+                }
+                val feed = state.events
+                if (feed.gap) {
+                    item(key = "events-gap") {
+                        NoticeBanner("事件流游标断档，正在重新拉取任务列表")
+                    }
+                }
+                if (feed.recent.isNotEmpty()) {
+                    item(key = "events-recent") {
+                        SectionCard("最近活动（${feed.recent.size}）") {
+                            feed.recent.take(5).forEach { event ->
+                                Text(
+                                    text = buildList {
+                                        add(EventLabels.label(event.type))
+                                        event.taskId?.let { add(it) }
+                                        event.status?.let { add("状态 $it") }
+                                        add(event.at)
+                                    }.joinToString(" · "),
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                val eventsError = feed.lastError
+                if (eventsError != null) {
+                    item(key = "events-error") {
+                        Text(
+                            text = "事件流：$eventsError（下次刷新重试）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
                 if (page.items.isEmpty()) {
@@ -689,6 +1007,11 @@ private fun MineTab(
     frontMode: FrontMode,
     outboxPending: Int,
     onFlushOutbox: () -> Unit,
+    onOpenAudit: () -> Unit,
+    backendUrl: String,
+    backendHealth: LoadState<BackendHealth>,
+    onBackendUrlChange: (String) -> Unit,
+    onCheckBackendHealth: () -> Unit,
     onSwitchHost: (String) -> Unit,
     onSwitchFrontMode: (FrontMode) -> Unit,
     onEditConnection: () -> Unit,
@@ -778,6 +1101,82 @@ private fun MineTab(
             }
         }
 
+        SectionCard("本地审计") {
+            Text(
+                text = "查看本机记录的操作审计（只读），支持按类型/时间筛选与导出文本；不产生任何写请求。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenAudit,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("查看审计日志") }
+        }
+
+        SectionCard("后端健康（PR Agent）") {
+            OutlinedTextField(
+                value = backendUrl,
+                onValueChange = onBackendUrlChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("后端地址（默认 http://127.0.0.1:8787）") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onCheckBackendHealth,
+                enabled = backendHealth !is LoadState.Loading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (backendHealth is LoadState.Loading) "检查中…" else "检查后端健康")
+            }
+            Spacer(Modifier.height(6.dp))
+            when (backendHealth) {
+                LoadState.Idle -> Text(
+                    text = "尚未检查",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LoadState.Loading -> Text(
+                    text = "正在读取后端 /health…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                is LoadState.Failed -> Text(
+                    text = backendHealth.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+
+                is LoadState.Ready -> {
+                    val healthValue = backendHealth.value
+                    Text(
+                        text = "状态 ${healthValue.status}" +
+                            (if (healthValue.version.isNotBlank()) " · 版本 ${healthValue.version}" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor(
+                            when (healthValue.status) {
+                                "ok" -> "ready"
+                                "degraded" -> "partial"
+                                else -> "unavailable"
+                            }
+                        )
+                    )
+                    if (healthValue.checks.isEmpty()) {
+                        Text(
+                            text = "后端响应没有 checks 分项",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        healthValue.checks.forEach { check -> BackendCheckRow(check) }
+                    }
+                }
+            }
+        }
+
         SectionCard("界面承载") {
             Text(
                 text = "原生界面最省电、无认证风险；DSH 原生 Web 用内置浏览器加载，保留插件生态与官方页面。",
@@ -819,6 +1218,257 @@ private fun MineTab(
                 .height(48.dp)
         ) {
             Text("断开并清除连接信息")
+        }
+    }
+}
+
+@Composable
+private fun BackendCheckRow(check: BackendCheck) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = backendCheckLabel(check.name),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = check.status,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusColor(
+                    when (check.status) {
+                        "ok" -> "ready"
+                        "degraded" -> "partial"
+                        else -> "unavailable"
+                    }
+                )
+            )
+        }
+        val detail = listOfNotNull(check.reason, check.detail).joinToString(" · ")
+        if (detail.isNotBlank()) {
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun backendCheckLabel(name: String): String = when (name) {
+    "agent" -> "Agent 服务"
+    "config" -> "配置加载"
+    "github" -> "GitHub 连通性"
+    "memory" -> "记忆目录读写"
+    else -> name
+}
+
+// ---------- 本地审计（v0.9，只读） ----------
+
+private val AUDIT_KIND_LABELS = mapOf(
+    "connect" to "连接成功",
+    "connect_failed" to "连接失败",
+    "events_gap" to "事件断档",
+    "outbox_sent" to "待发已发送",
+    "outbox_rejected" to "待发被拒绝",
+    "health_recovered" to "健康恢复",
+    "health_offline" to "主机离线"
+)
+
+private val AUDIT_WINDOWS = listOf(
+    "全部" to null,
+    "1 小时" to 60L * 60 * 1000,
+    "24 小时" to 24L * 60 * 60 * 1000,
+    "7 天" to 7L * 24 * 60 * 60 * 1000
+)
+
+@Composable
+private fun AuditScreen(audit: LoadState<List<AuditEntry>>, onRetry: () -> Unit) {
+    when (audit) {
+        LoadState.Idle, LoadState.Loading -> CenteredStatus("加载本地审计…")
+        is LoadState.Failed -> ErrorRetryView(audit.message, onRetry)
+        is LoadState.Ready -> AuditList(audit.value)
+    }
+}
+
+@Composable
+private fun AuditList(entries: List<AuditEntry>) {
+    val context = LocalContext.current
+    var selectedKind by remember { mutableStateOf<String?>(null) }
+    var selectedWindow by remember { mutableStateOf(0) }
+    var exportText by remember { mutableStateOf<String?>(null) }
+    val now = System.currentTimeMillis()
+    val kinds = entries.map { it.kind }.distinct().sorted()
+    val windowMillis = AUDIT_WINDOWS.getOrNull(selectedWindow)?.second
+    val filtered = entries.filter { entry ->
+        (selectedKind == null || entry.kind == selectedKind) &&
+            (windowMillis == null || entry.at >= now - windowMillis)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "audit-filters") {
+            SectionCard("筛选") {
+                Text(
+                    text = "类型",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChipButton("全部", selectedKind == null) { selectedKind = null }
+                    kinds.forEach { kind ->
+                        FilterChipButton(
+                            label = AUDIT_KIND_LABELS[kind] ?: kind,
+                            selected = selectedKind == kind
+                        ) { selectedKind = kind }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "时间",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AUDIT_WINDOWS.forEachIndexed { index, window ->
+                        FilterChipButton(window.first, selectedWindow == index) {
+                            selectedWindow = index
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "显示 ${filtered.size} / 共 ${entries.size} 条",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(
+                        onClick = { exportText = buildAuditExport(filtered) },
+                        enabled = filtered.isNotEmpty()
+                    ) { Text("导出文本") }
+                }
+            }
+        }
+        if (entries.isEmpty()) {
+            item(key = "audit-empty") {
+                Text(
+                    text = "还没有审计记录",
+                    modifier = Modifier.padding(vertical = 24.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else if (filtered.isEmpty()) {
+            item(key = "audit-no-match") {
+                Text(
+                    text = "没有匹配的审计记录",
+                    modifier = Modifier.padding(vertical = 24.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            itemsIndexed(filtered) { _, entry ->
+                AuditRow(entry)
+            }
+        }
+    }
+
+    val pendingExport = exportText
+    if (pendingExport != null) {
+        AlertDialog(
+            onDismissRequest = { exportText = null },
+            title = { Text("审计文本导出") },
+            text = { Text(pendingExport, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("AuraLink audit", pendingExport))
+                    Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
+                    exportText = null
+                }) { Text("复制") }
+            },
+            dismissButton = {
+                TextButton(onClick = { exportText = null }) { Text("关闭") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FilterChipButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (selected) {
+        Button(onClick = onClick) { Text(label) }
+    } else {
+        OutlinedButton(onClick = onClick) { Text(label) }
+    }
+}
+
+@Composable
+private fun AuditRow(entry: AuditEntry) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = AUDIT_KIND_LABELS[entry.kind] ?: entry.kind,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = formatTime(entry.at),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        val meta = buildList {
+            if (entry.traceId.isNotBlank()) add("trace ${entry.traceId}")
+            if (entry.hostId.isNotBlank()) add("host ${entry.hostId}")
+        }.joinToString(" · ")
+        if (meta.isNotBlank()) {
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (entry.detail.isNotBlank()) {
+            Text(
+                text = entry.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun buildAuditExport(entries: List<AuditEntry>): String {
+    val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+    return buildString {
+        appendLine("AuraLink 本地审计导出")
+        appendLine("导出时间：${format.format(Date())}")
+        appendLine("条数：${entries.size}")
+        entries.forEach { entry ->
+            appendLine(
+                "${format.format(Date(entry.at))} | ${entry.kind} | " +
+                    "host=${entry.hostId} | trace=${entry.traceId.ifBlank { "-" }} | ${entry.detail}"
+            )
         }
     }
 }
