@@ -314,6 +314,16 @@ data class NotificationItem(
     val createdAt: String? = null
 )
 
+// ---------- v0.20 插件只读（adapter-first） ----------
+
+data class PluginInfo(
+    val id: String,
+    val name: String? = null,
+    val version: String? = null,
+    val status: String? = null,
+    val enabled: Boolean? = null
+)
+
 // ---------- v0.19 知识库只读（adapter-first） ----------
 
 data class KnowledgeBase(
@@ -531,6 +541,10 @@ class HostApi(
     /** v0.18 通知列表只读（能力 notifications；适配层先行）。 */
     fun fetchNotifications(): ApiResult<List<NotificationItem>> =
         get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
+
+    /** v0.20 插件列表只读（能力 plugins；适配层先行）。 */
+    fun fetchPlugins(): ApiResult<List<PluginInfo>> =
+        get("$baseUrl$ADAPTER_PREFIX/plugins") { data, _ -> parsePlugins(data) }
 
     /** v0.19 知识库列表只读（能力 knowledge；适配层先行）。 */
     fun fetchKnowledgeBases(): ApiResult<List<KnowledgeBase>> =
@@ -1293,6 +1307,21 @@ internal fun parseKnowledgeBaseDetail(data: JSONObject): KnowledgeBaseDetail = K
     chunks = if (data.has("chunks") && !data.isNull("chunks")) data.optInt("chunks") else null,
     updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
 )
+
+internal fun parsePlugins(data: JSONObject): List<PluginInfo> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "name")
+        if (id.isBlank()) return@mapNotNull null
+        PluginInfo(
+            id = id,
+            name = obj.optString("name", "").takeIf { it.isNotBlank() },
+            version = obj.optString("version", "").takeIf { it.isNotBlank() },
+            status = obj.optString("status", "").takeIf { it.isNotBlank() },
+            enabled = if (obj.has("enabled") && !obj.isNull("enabled")) obj.optBoolean("enabled") else null
+        )
+    }
+}
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {
     val status = json.optString("status", "")

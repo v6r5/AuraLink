@@ -40,6 +40,7 @@ import dev.auralink.data.FeedbackTicket
 import dev.auralink.data.NotificationItem
 import dev.auralink.data.KnowledgeBase
 import dev.auralink.data.KnowledgeBaseDetail
+import dev.auralink.data.PluginInfo
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.ProviderInfo
 import dev.auralink.data.UsageInfo
@@ -171,6 +172,8 @@ data class UiState(
     val knowledgeView: LoadState<List<KnowledgeBase>> = LoadState.Idle,
     /** v0.19 知识库详情只读。 */
     val kbDetail: LoadState<KnowledgeBaseDetail?> = LoadState.Idle,
+    /** v0.20 插件只读投影（适配层先行）。 */
+    val pluginsView: LoadState<List<PluginInfo>> = LoadState.Idle,
     /** v0.17 FB-003 反馈详情四态投影（Ready.value 可为 null 表示无详情）。 */
     val feedbackDetail: LoadState<FeedbackDetail?> = LoadState.Idle,
     /** v0.17 FB-007 附件上传回执/错误。 */
@@ -300,6 +303,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var feedbackComposeKey: String? = null
     private var notificationsJob: Job? = null
     private var knowledgeJob: Job? = null
+    private var pluginsJob: Job? = null
     private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
@@ -1820,6 +1824,20 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.20 插件只读投影：能力未就绪即显示原因，不发请求。 */
+    fun loadPlugins() {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "plugins", "插件")
+        if (gate != null) { _state.update { it.copy(pluginsView = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(pluginsView = LoadState.Loading) }
+        pluginsJob?.cancel()
+        pluginsJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchPlugins() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(pluginsView = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
     /** v0.19 知识库详情只读：能力未就绪即显示原因，不发请求。 */
     fun loadKnowledgeDetail(id: String) {
         val connection = (_state.value.connection as? Connection.Connected) ?: return
@@ -2084,6 +2102,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.feedbackView is LoadState.Idle) loadFeedback()
                 if (snapshot.notificationsView is LoadState.Idle) loadNotifications()
                 if (snapshot.knowledgeView is LoadState.Idle) loadKnowledge()
+                if (snapshot.pluginsView is LoadState.Idle) loadPlugins()
             }
         }
     }
