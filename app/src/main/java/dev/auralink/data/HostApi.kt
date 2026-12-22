@@ -371,6 +371,33 @@ data class FeedbackDetail(
     val updatedAt: String? = null
 )
 
+// ---------- v0.24 只读详情（adapter-first） ----------
+
+/** 知识库文档投影：契约只保证 id；name/size/status 宿主给到才展示。 */
+data class KnowledgeDocument(
+    val id: String,
+    val name: String? = null,
+    val size: Long? = null,
+    val status: String? = null
+)
+
+/** 项目详情（只读）：契约只保证 id；其余字段宿主给到才展示。 */
+data class ProjectDetail(
+    val id: String,
+    val name: String? = null,
+    val status: String? = null,
+    val description: String? = null
+)
+
+/** 智能体详情（只读）：契约只保证 id；其余字段宿主给到才展示。 */
+data class AgentDetail(
+    val id: String,
+    val name: String? = null,
+    val status: String? = null,
+    val model: String? = null,
+    val currentTaskId: String? = null
+)
+
 // ---------- v0.17 反馈附件 / 诊断导出（写，adapter-first） ----------
 
 data class AttachmentResult(val attachmentId: String)
@@ -579,6 +606,18 @@ class HostApi(
     /** v0.19 知识库详情只读（能力 knowledge；适配层先行）。 */
     fun fetchKnowledgeBaseDetail(id: String): ApiResult<KnowledgeBaseDetail> =
         get("$baseUrl$ADAPTER_PREFIX/knowledge-bases/" + encodePathSegment(id)) { data, _ -> parseKnowledgeBaseDetail(data) }
+
+    /** v0.24 知识库文档列表只读（能力 knowledge；适配层先行）。 */
+    fun fetchKnowledgeDocuments(kbId: String): ApiResult<List<KnowledgeDocument>> =
+        get("$baseUrl$ADAPTER_PREFIX/knowledge-bases/" + encodePathSegment(kbId) + "/documents") { data, _ -> parseKnowledgeDocuments(data) }
+
+    /** v0.24 项目详情只读（能力 projects；适配层先行）。 */
+    fun fetchProjectDetail(id: String): ApiResult<ProjectDetail> =
+        get("$baseUrl$ADAPTER_PREFIX/projects/" + encodePathSegment(id)) { data, _ -> parseProjectDetail(data) }
+
+    /** v0.24 智能体详情只读（能力 agents；适配层先行）。 */
+    fun fetchAgentDetail(id: String): ApiResult<AgentDetail> =
+        get("$baseUrl$ADAPTER_PREFIX/agents/" + encodePathSegment(id)) { data, _ -> parseAgentDetail(data) }
 
     /** v0.17 FB-009 追加反馈评论（写；需 Idempotency-Key；适配层先行）。 */
     fun postFeedbackComment(ticketId: String, text: String, idempotencyKey: String): ApiResult<CommentResult> =
@@ -1332,6 +1371,35 @@ internal fun parseKnowledgeBaseDetail(data: JSONObject): KnowledgeBaseDetail = K
     documents = if (data.has("documents") && !data.isNull("documents")) data.optInt("documents") else null,
     chunks = if (data.has("chunks") && !data.isNull("chunks")) data.optInt("chunks") else null,
     updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
+)
+
+internal fun parseKnowledgeDocuments(data: JSONObject): List<KnowledgeDocument> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "documentId", "docId")
+        if (id.isBlank()) return@mapNotNull null
+        KnowledgeDocument(
+            id = id,
+            name = obj.optString("name", "").takeIf { it.isNotBlank() },
+            size = if (obj.has("size") && !obj.isNull("size")) obj.optLong("size") else null,
+            status = obj.optString("status", "").takeIf { it.isNotBlank() }
+        )
+    }
+}
+
+internal fun parseProjectDetail(data: JSONObject): ProjectDetail = ProjectDetail(
+    id = data.firstString("id", "projectId"),
+    name = data.optString("name", "").takeIf { it.isNotBlank() },
+    status = data.optString("status", "").takeIf { it.isNotBlank() },
+    description = data.optString("description", "").takeIf { it.isNotBlank() }
+)
+
+internal fun parseAgentDetail(data: JSONObject): AgentDetail = AgentDetail(
+    id = data.firstString("id", "agentId"),
+    name = data.optString("name", "").takeIf { it.isNotBlank() },
+    status = data.optString("status", "").takeIf { it.isNotBlank() },
+    model = data.firstString("model", "modelId").takeIf { it.isNotBlank() },
+    currentTaskId = data.firstString("currentTaskId", "taskId").takeIf { it.isNotBlank() }
 )
 
 internal fun parsePlugins(data: JSONObject): List<PluginInfo> {
