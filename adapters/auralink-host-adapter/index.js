@@ -47,6 +47,11 @@ export function apply(ctx, config = {}) {
     const memoryProvider = readInjected('memoryProvider') || config.memoryProvider;
     const personaProvider = readInjected('personaProvider') || config.personaProvider;
     const emotionProvider = readInjected('emotionProvider') || config.emotionProvider;
+    // v0.11.2：模型 / 线路 / 用量只读投影，以及模型选择读写
+    const providersProvider = readInjected('providersProvider') || config.providersProvider;
+    const modelsProvider = readInjected('modelsProvider') || config.modelsProvider;
+    const usageProvider = readInjected('usageProvider') || config.usageProvider;
+    const modelSelectionProvider = readInjected('modelSelectionProvider') || config.modelSelectionProvider;
 
     const handler = createAdapterHandler({
         hostId: config.hostId || 'dsh-local',
@@ -61,6 +66,10 @@ export function apply(ctx, config = {}) {
             memoryProvider,
             personaProvider,
             emotionProvider,
+            providersProvider,
+            modelsProvider,
+            usageProvider,
+            modelSelectionProvider,
             // 写路径：派活 = 建会话 + 投提示词；停止 = 取消当前回合。
             sessionController: typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
         }

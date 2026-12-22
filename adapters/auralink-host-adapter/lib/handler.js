@@ -35,6 +35,8 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_GOAL_CHARS = 2000;
 
 const DISPATCH_FIELDS = new Set(['goal', 'cwd', 'agentPreset', 'title']);
+/** v0.11.2 模型选择 PUT 的受字段白名单（契约 body{scope,modelId,reasoningLevel,expectedVersion}）。 */
+const MODEL_SELECTION_FIELDS = new Set(['scope', 'modelId', 'reasoningLevel', 'expectedVersion']);
 const TASK_ACTION_FIELDS = new Set(['action', 'expectedVersion']);
 const TASK_ACTIONS = new Set(['pause', 'resume', 'stop']);
 const TASK_MESSAGE_FIELDS = new Set(['text', 'mode']);
@@ -184,6 +186,16 @@ export function createAdapterHandler(options = {}) {
     const memoryProvider = pickReadonlyProvider(services.memoryProvider);
     const personaProvider = pickReadonlyProvider(services.personaProvider);
     const emotionProvider = pickReadonlyProvider(services.emotionProvider);
+    // v0.11.2：模型与用量只读投影；model-selection 需要 get + put 才算注入。
+    const providersProvider = pickReadonlyProvider(services.providersProvider);
+    const modelsProvider = pickReadonlyProvider(services.modelsProvider);
+    const usageProvider = pickReadonlyProvider(services.usageProvider);
+    const modelSelectionProvider =
+        services.modelSelectionProvider &&
+        typeof services.modelSelectionProvider.get === 'function' &&
+        typeof services.modelSelectionProvider.put === 'function'
+            ? services.modelSelectionProvider
+            : null;
 
     const supported = new Set();
     const writable = new Set();
@@ -208,13 +220,22 @@ export function createAdapterHandler(options = {}) {
     for (const [key, provider] of [
         ['memory', memoryProvider],
         ['persona', personaProvider],
-        ['emotion', emotionProvider]
+        ['emotion', emotionProvider],
+        ['providers', providersProvider],
+        ['models', modelsProvider],
+        ['usage', usageProvider]
     ]) {
         if (provider) {
             supported.add(key);
         } else {
             unavailableReasons.set(key, 'NO_PROVIDER');
         }
+    }
+    if (modelSelectionProvider) {
+        supported.add('model-selection');
+        writable.add('model-selection');
+    } else {
+        unavailableReasons.set('model-selection', 'NO_PROVIDER');
     }
     const getDependencies =
         typeof options.getDependencies === 'function'
@@ -1042,6 +1063,67 @@ export function createAdapterHandler(options = {}) {
         return emotion;
     };
 
+    // v0.11.2 归一化：只保留契约字段，缺必填即判非法（不伪造）。
+    const pickList = (raw) => (Array.isArray(raw) ? raw : Array.isArray(raw && raw.items) ? raw.items : null);
+
+    const normalizeProviders = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const name = nonEmptyString(item.name);
+            if (name === undefined) continue;
+            const one = { name };
+            const status = nonEmptyString(item.status);
+            if (status !== undefined) one.status = status;
+            const kind = nonEmptyString(item.kind);
+            if (kind !== undefined) one.kind = kind;
+            const detail = nonEmptyString(item.detail);
+            if (detail !== undefined) one.detail = detail;
+            items.push(one);
+        }
+        return items.length > 0 ? { items } : null;
+    };
+
+    const normalizeModels = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const id = firstNonEmptyString(item.id, item.modelId, item.name);
+            if (id === undefined) continue;
+            const one = { id };
+            const name = nonEmptyString(item.name);
+            if (name !== undefined) one.name = name;
+            if (typeof item.available === 'boolean') one.available = item.available;
+            if (typeof item.free === 'boolean') one.free = item.free;
+            if (Array.isArray(item.reasoningLevels)) one.reasoningLevels = uniqueStrings(item.reasoningLevels);
+            const risk = nonEmptyString(item.risk);
+            if (risk !== undefined) one.risk = risk;
+            items.push(one);
+        }
+        return items.length > 0 ? { items } : null;
+    };
+
+    const normalizeUsage = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const usage = {};
+        const source = nonEmptyString(raw.source);
+        if (source !== undefined) usage.source = source;
+        const period = nonEmptyString(raw.period);
+        if (period !== undefined) usage.period = period;
+        if (typeof raw.used === 'number' && Number.isFinite(raw.used)) usage.used = raw.used;
+        if (typeof raw.quota === 'number' && Number.isFinite(raw.quota)) usage.quota = raw.quota;
+        const unit = nonEmptyString(raw.unit);
+        if (unit !== undefined) usage.unit = unit;
+        const updatedAt = iso(raw.updatedAt) ?? iso(raw.at);
+        if (updatedAt !== undefined) usage.updatedAt = updatedAt;
+        // 全是 null 说明宿主什么都没给：判非法，不当成"用了 0"。
+        return Object.keys(usage).length > 0 ? usage : null;
+    };
+
     const readonlyRoutes = [
         {
             path: '/memory',
@@ -1063,6 +1145,27 @@ export function createAdapterHandler(options = {}) {
             label: '情绪',
             provider: emotionProvider,
             normalize: normalizeEmotion
+        },
+        {
+            path: '/providers',
+            key: 'providers',
+            label: 'API 线路',
+            provider: providersProvider,
+            normalize: normalizeProviders
+        },
+        {
+            path: '/models',
+            key: 'models',
+            label: '模型目录',
+            provider: modelsProvider,
+            normalize: normalizeModels
+        },
+        {
+            path: '/usage',
+            key: 'usage',
+            label: '用量',
+            provider: usageProvider,
+            normalize: normalizeUsage
         }
     ];
 
@@ -1089,6 +1192,126 @@ export function createAdapterHandler(options = {}) {
             200,
             envelope(normalized, availability('ready', [], `${route.key}Provider`))
         );
+    };
+
+    /**
+     * v0.11.2 模型选择：GET 读当前（需 scope 查询参数），PUT 改（需 Idempotency-Key + expectedVersion）。
+     * 作用域/等级是否被宿主声明由 provider 决定；provider 返回 {code} 时按契约映射成对应错误码。
+     */
+    const handleModelSelection = async (req, res, scope, url) => {
+        if (rejectScope(res, scope)) return;
+        if (!modelSelectionProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有模型选择提供方', {
+                reason: 'NO_PROVIDER'
+            });
+        }
+
+        const normalizeSelection = (raw) => {
+            if (!isPlainObject(raw)) return null;
+            const sel = {};
+            const selScope = nonEmptyString(raw.scope);
+            if (selScope !== undefined) sel.scope = selScope;
+            const modelId = nonEmptyString(raw.modelId);
+            if (modelId !== undefined) sel.modelId = modelId;
+            const level = nonEmptyString(raw.reasoningLevel);
+            if (level !== undefined) sel.reasoningLevel = level;
+            if (typeof raw.version === 'number' && Number.isInteger(raw.version)) sel.version = raw.version;
+            return Object.keys(sel).length > 0 ? sel : null;
+        };
+
+        const mapProviderError = (error) => {
+            const code = error && error.code;
+            if (code === 'SCOPE_NOT_DECLARED') {
+                return sendError(res, 400, 'VALIDATION_FAILED', '作用域未被宿主声明', { reason: code });
+            }
+            if (code === 'LEVEL_NOT_ALLOWED') {
+                return sendError(res, 400, 'VALIDATION_FAILED', '推理等级不在模型能力声明内', { reason: code });
+            }
+            if (code === 'GLOBAL_SCOPE_FORBIDDEN') {
+                return sendError(res, 403, 'FORBIDDEN', '不允许借本端点修改全局默认', { reason: code });
+            }
+            if (code === 'VERSION_CONFLICT') {
+                return sendError(res, 409, 'CONFLICT', '选择版本冲突', { reason: code });
+            }
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '模型选择提供方失败', {
+                reason: code || 'UPSTREAM_ERROR'
+            });
+        };
+
+        if (req.method === 'GET') {
+            const selScope = nonEmptyString(url && url.searchParams.get('scope'));
+            if (selScope === undefined) {
+                return sendError(res, 400, 'VALIDATION_FAILED', 'scope 必填', { reason: 'SCOPE_NOT_DECLARED' });
+            }
+            let raw;
+            try {
+                raw = await modelSelectionProvider.get(selScope);
+            } catch (error) {
+                return mapProviderError(error);
+            }
+            const normalized = normalizeSelection(raw);
+            if (!normalized) {
+                return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '模型选择提供方返回的数据不合法');
+            }
+            return send(
+                res,
+                200,
+                envelope(normalized, availability('ready', [], 'modelSelectionProvider'))
+            );
+        }
+
+        // PUT
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try {
+            body = await readJsonBody(req);
+        } catch (error) {
+            return sendError(res, 400, 'VALIDATION_FAILED', error.message, {
+                reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY'
+            });
+        }
+        const unknown = Object.keys(body).find((field) => !MODEL_SELECTION_FIELDS.has(field));
+        if (unknown) {
+            return sendError(res, 400, 'UNSUPPORTED_FIELD', `宿主未受理字段：${unknown}`, { field: unknown });
+        }
+        const selScope = typeof body.scope === 'string' ? body.scope.trim() : '';
+        if (!selScope) {
+            return sendError(res, 400, 'VALIDATION_FAILED', 'scope 必填', { reason: 'SCOPE_NOT_DECLARED' });
+        }
+        if (!Number.isInteger(body.expectedVersion)) {
+            return sendError(res, 400, 'VALIDATION_FAILED', '缺少 expectedVersion', {
+                reason: 'EXPECTED_VERSION_REQUIRED'
+            });
+        }
+        const fingerprint = fingerprintOf({
+            endpoint: 'PUT /model-selection',
+            scope: selScope,
+            modelId: body.modelId ?? null,
+            reasoningLevel: body.reasoningLevel ?? null,
+            expectedVersion: body.expectedVersion
+        });
+        if (replay(res, key, fingerprint)) return;
+
+        let saved;
+        try {
+            saved = await modelSelectionProvider.put({
+                scope: selScope,
+                modelId: typeof body.modelId === 'string' ? body.modelId : undefined,
+                reasoningLevel: typeof body.reasoningLevel === 'string' ? body.reasoningLevel : undefined,
+                expectedVersion: body.expectedVersion
+            });
+        } catch (error) {
+            return mapProviderError(error);
+        }
+        const normalized = normalizeSelection(saved);
+        if (!normalized) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '模型选择提供方返回的数据不合法');
+        }
+        const payload = envelope(normalized, availability('ready', [], 'modelSelectionProvider'));
+        // 成功即记入幂等表：同键同体重放走 replay 回执，与派活/审批一致。
+        remember(key, fingerprint, 200, payload);
+        return send(res, 200, payload);
     };
 
     return async function adapterHandler(req, res) {
@@ -1236,7 +1459,12 @@ export function createAdapterHandler(options = {}) {
                 return handleApprovalDecision(req, res, scope, approvalId);
             }
 
-            // 4c) 只读投影：记忆 / 人格 / 情绪（v0.11）
+            // 4b-pre) 模型选择（v0.11.2）：GET 读 / PUT 写
+            if (path === '/model-selection' && (method === 'GET' || method === 'PUT')) {
+                return handleModelSelection(req, res, scope, url);
+            }
+
+            // 4c) 只读投影：记忆 / 人格 / 情绪 / 线路 / 模型 / 用量
             if (method === 'GET') {
                 const readonlyRoute = readonlyRoutes.find((route) => route.path === path);
                 if (readonlyRoute) return handleReadonlyProjection(res, readonlyRoute);
