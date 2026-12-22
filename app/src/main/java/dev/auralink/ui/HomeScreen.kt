@@ -66,6 +66,7 @@ import dev.auralink.data.MaintenanceInfo
 import dev.auralink.data.ThemeMode
 import dev.auralink.data.ChatInfo
 import dev.auralink.data.FeedbackTicket
+import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.Capability
@@ -169,7 +170,9 @@ fun HomeScreen(
     onSetThemeMode: (ThemeMode) -> Unit = {},
     onRefreshChats: () -> Unit = {},
     onRefreshFeedback: () -> Unit = {},
-    onSubmitFeedback: (String, String, String) -> Unit = { _, _, _ -> }
+    onSubmitFeedback: (String, String, String) -> Unit = { _, _, _ -> },
+    onOpenFeedbackDetail: (String) -> Unit = {},
+    onExportDiagnostics: (String) -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -316,7 +319,9 @@ fun HomeScreen(
                 onSetThemeMode = onSetThemeMode,
                 onRefreshChats = onRefreshChats,
                 onRefreshFeedback = onRefreshFeedback,
-                onSubmitFeedback = onSubmitFeedback
+                onSubmitFeedback = onSubmitFeedback,
+                onOpenFeedbackDetail = onOpenFeedbackDetail,
+                onExportDiagnostics = onExportDiagnostics
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -384,7 +389,9 @@ private fun ConnectedContent(
     onSetThemeMode: (ThemeMode) -> Unit,
     onRefreshChats: () -> Unit,
     onRefreshFeedback: () -> Unit,
-    onSubmitFeedback: (String, String, String) -> Unit
+    onSubmitFeedback: (String, String, String) -> Unit,
+    onOpenFeedbackDetail: (String) -> Unit,
+    onExportDiagnostics: (String) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -512,6 +519,11 @@ private fun ConnectedContent(
                     feedbackSubmitBusy = state.feedbackSubmitBusy,
                     feedbackMessage = state.feedbackMessage,
                     onSubmitFeedback = onSubmitFeedback,
+                    feedbackDetail = state.feedbackDetail,
+                    feedbackAttachMessage = state.feedbackAttachMessage,
+                    diagnosticsExportMessage = state.diagnosticsExportMessage,
+                    onOpenFeedbackDetail = onOpenFeedbackDetail,
+                    onExportDiagnostics = onExportDiagnostics,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1592,6 +1604,11 @@ private fun MineTab(
     feedbackSubmitBusy: Boolean,
     feedbackMessage: String?,
     onSubmitFeedback: (String, String, String) -> Unit,
+    feedbackDetail: LoadState<FeedbackDetail?>,
+    feedbackAttachMessage: String?,
+    diagnosticsExportMessage: String?,
+    onOpenFeedbackDetail: (String) -> Unit,
+    onExportDiagnostics: (String) -> Unit,
     onRefreshMaintenance: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     frontMode: FrontMode,
@@ -1710,8 +1727,30 @@ private fun MineTab(
             var fType by remember { mutableStateOf("Bug") }
             var fTitle by remember { mutableStateOf("") }
             var fDesc by remember { mutableStateOf("") }
-            ReadOnlyRows("我的反馈", feedbackView, onRefreshFeedback) { t ->
-                (t.title ?: t.id) + (t.status?.let { " · " + it } ?: "")
+            var detailDialogOpen by remember { mutableStateOf(false) }
+            ReadOnlyRows(
+                "我的反馈",
+                feedbackView,
+                onRefreshFeedback,
+                { t -> (t.title ?: t.id) + (t.status?.let { " · " + it } ?: "") },
+                onItemClick = { t ->
+                    onOpenFeedbackDetail(t.id)
+                    detailDialogOpen = true
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onExportDiagnostics("feedback") }) { Text("导出诊断") }
+                Button(onClick = {}, enabled = false) { Text("附件上传（文件选择后续）") }
+            }
+            diagnosticsExportMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            feedbackAttachMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (detailDialogOpen) {
+                FeedbackDetailDialog(feedbackDetail) { detailDialogOpen = false }
             }
             Spacer(Modifier.height(8.dp))
             if (!composing) {
@@ -1785,13 +1824,13 @@ private fun MineTab(
         }
 
         SectionCard("智能体 / 项目（只读）") {
-            ReadOnlyRows("智能体", agentsView, onRefreshAgents) { agent ->
+            ReadOnlyRows("智能体", agentsView, onRefreshAgents, label = { agent ->
                 (agent.name ?: agent.id) + (agent.status?.let { " · $it" } ?: "")
-            }
+            })
             Spacer(Modifier.height(10.dp))
-            ReadOnlyRows("项目", projectsView, onRefreshProjects) { project ->
+            ReadOnlyRows("项目", projectsView, onRefreshProjects, label = { project ->
                 (project.name ?: project.id) + (project.status?.let { " · $it" } ?: "")
-            }
+            })
         }
 
         SectionCard("服务状态（只读）") {
@@ -2613,7 +2652,8 @@ private fun <T> ReadOnlyRows(
     title: String,
     view: LoadState<List<T>>,
     onRetry: () -> Unit,
-    label: (T) -> String
+    label: (T) -> String,
+    onItemClick: ((T) -> Unit)? = null
 ) {
     Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     when (view) {
@@ -2627,10 +2667,61 @@ private fun <T> ReadOnlyRows(
             if (view.value.isEmpty()) {
                 Text("无数据", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                view.value.forEach { Text("· " + label(it), style = MaterialTheme.typography.bodySmall) }
+                view.value.forEach { item ->
+                    val text = "· " + label(item)
+                    if (onItemClick != null) {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onItemClick(item) }
+                        )
+                    } else {
+                        Text(text, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
     }
+}
+
+/** v0.17 反馈详情对话框：四态（加载中/失败/未找到/已加载）。 */
+@Composable
+private fun FeedbackDetailDialog(detail: LoadState<FeedbackDetail?>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        title = { Text("反馈详情") },
+        text = {
+            when (detail) {
+                LoadState.Idle, LoadState.Loading -> Text(
+                    "加载中…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                is LoadState.Failed -> Text(
+                    detail.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                is LoadState.Ready -> {
+                    val d = detail.value
+                    if (d == null) {
+                        Text("未找到该反馈", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("标题：" + (d.title ?: d.id), style = MaterialTheme.typography.bodyMedium)
+                            Text("类型：" + (d.type ?: "—"), style = MaterialTheme.typography.bodySmall)
+                            Text("状态：" + (d.status ?: "—"), style = MaterialTheme.typography.bodySmall)
+                            Text("严重度：" + (d.severity ?: "—"), style = MaterialTheme.typography.bodySmall)
+                            Text("描述：" + (d.description ?: "—"), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    )
 }
 
 /** v0.13 只读运维投影：health + services + backups，四态。 */

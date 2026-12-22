@@ -129,7 +129,9 @@ class MainActivity : ComponentActivity() {
                             onSetThemeMode = viewModel::setThemeMode,
                             onRefreshChats = viewModel::loadChats,
                             onRefreshFeedback = viewModel::loadFeedback,
-                            onSubmitFeedback = viewModel::submitFeedback
+                            onSubmitFeedback = viewModel::submitFeedback,
+                            onOpenFeedbackDetail = viewModel::loadFeedbackDetail,
+                            onExportDiagnostics = viewModel::exportDiagnostics
                             )
                         }
                     }
