@@ -1753,6 +1753,14 @@ private fun MineTab(
                     OutlinedButton(onClick = { fFilter = tp }) { Text(if (fFilter == tp) "• " + tp else tp) }
                 }
             }
+            (feedbackView as? LoadState.Ready)?.value?.let { list ->
+                if (list.isNotEmpty()) {
+                    val bug = list.count { it.type == "Bug" }
+                    val ex = list.count { it.type == "异常" }
+                    val sug = list.count { it.type == "建议" }
+                    Text("统计：共 " + list.size + " 条 · Bug " + bug + " / 异常 " + ex + " / 建议 " + sug, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             val filteredView = when (val v = feedbackView) {
                 is LoadState.Ready -> LoadState.Ready(if (fFilter == "全部") v.value else v.value.filter { it.type == fFilter })
                 else -> feedbackView
