@@ -697,6 +697,33 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, envelope(normalized, availability('ready', [], 'feedbackProvider')));
     };
 
+    const normalizeKnowledgeDetail = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const id = firstNonEmptyString(raw.id, raw.kbId);
+        if (id === undefined) return null;
+        const out = { id };
+        const name = nonEmptyString(raw.name);
+        if (name !== undefined) out.name = name;
+        const desc = nonEmptyString(raw.description);
+        if (desc !== undefined) out.description = desc;
+        if (typeof raw.documents === 'number') out.documents = raw.documents;
+        if (typeof raw.chunks === 'number') out.chunks = raw.chunks;
+        const updatedAt = iso(raw.updatedAt ?? raw.at);
+        if (updatedAt !== undefined) out.updatedAt = updatedAt;
+        return out;
+    };
+
+    const handleKnowledgeDetail = async (res, scope, id) => {
+        if (scope !== 'read' && scope !== 'write') return sendError(res, 403, 'FORBIDDEN', '作用域不足');
+        if (!knowledgeProvider) return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有知识库提供方', { reason: 'NO_PROVIDER' });
+        let raw;
+        try { raw = await knowledgeProvider.get(id); }
+        catch (error) { const c = error && error.code; if (c === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '知识库不存在'); return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取知识库详情失败', { reason: c || 'UPSTREAM_ERROR' }); }
+        const normalized = normalizeKnowledgeDetail(raw);
+        if (!normalized) return sendError(res, 404, 'NOT_FOUND', '知识库不存在');
+        return send(res, 200, envelope(normalized, availability('ready', [], 'knowledgeProvider')));
+    };
+
     const handleFeedbackAttach = async (req, res, scope) => {
         if (rejectScope(res, scope)) return;
         if (!feedbackAttachProvider) {
@@ -1975,6 +2002,12 @@ export function createAdapterHandler(options = {}) {
                 try { fbId = decodeURIComponent(path.slice('/feedback/tickets/'.length)); }
                 catch { return sendError(res, 400, 'VALIDATION_FAILED', '反馈单号编码非法'); }
                 return handleFeedbackDetail(res, scope, fbId);
+            }
+
+            // 4b-kb) 知识库详情（v0.19，adapter-first）：GET /knowledge-bases/{id}
+            if (method === 'GET' && /^\/knowledge-bases\/[^/]+$/.test(path)) {
+                let kbid; try { kbid = decodeURIComponent(path.slice('/knowledge-bases/'.length)); } catch { return sendError(res, 400, 'VALIDATION_FAILED', '知识库 id 编码非法'); }
+                return handleKnowledgeDetail(res, scope, kbid);
             }
 
             // 4c) 只读投影：记忆 / 人格 / 情绪 / 线路 / 模型 / 用量

@@ -324,6 +324,15 @@ data class KnowledgeBase(
     val updatedAt: String? = null
 )
 
+data class KnowledgeBaseDetail(
+    val id: String,
+    val name: String? = null,
+    val description: String? = null,
+    val documents: Int? = null,
+    val chunks: Int? = null,
+    val updatedAt: String? = null
+)
+
 data class FeedbackDetail(
     val id: String,
     val title: String? = null,
@@ -526,6 +535,10 @@ class HostApi(
     /** v0.19 知识库列表只读（能力 knowledge；适配层先行）。 */
     fun fetchKnowledgeBases(): ApiResult<List<KnowledgeBase>> =
         get("$baseUrl$ADAPTER_PREFIX/knowledge-bases") { data, _ -> parseKnowledgeBases(data) }
+
+    /** v0.19 知识库详情只读（能力 knowledge；适配层先行）。 */
+    fun fetchKnowledgeBaseDetail(id: String): ApiResult<KnowledgeBaseDetail> =
+        get("$baseUrl$ADAPTER_PREFIX/knowledge-bases/" + encodePathSegment(id)) { data, _ -> parseKnowledgeBaseDetail(data) }
 
     /** v0.17 FB-009 追加反馈评论（写；需 Idempotency-Key；适配层先行）。 */
     fun postFeedbackComment(ticketId: String, text: String, idempotencyKey: String): ApiResult<CommentResult> =
@@ -1271,6 +1284,15 @@ internal fun parseKnowledgeBases(data: JSONObject): List<KnowledgeBase> {
         )
     }
 }
+
+internal fun parseKnowledgeBaseDetail(data: JSONObject): KnowledgeBaseDetail = KnowledgeBaseDetail(
+    id = data.firstString("id", "kbId"),
+    name = data.optString("name", "").takeIf { it.isNotBlank() },
+    description = data.optString("description", "").takeIf { it.isNotBlank() },
+    documents = if (data.has("documents") && !data.isNull("documents")) data.optInt("documents") else null,
+    chunks = if (data.has("chunks") && !data.isNull("chunks")) data.optInt("chunks") else null,
+    updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
+)
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {
     val status = json.optString("status", "")

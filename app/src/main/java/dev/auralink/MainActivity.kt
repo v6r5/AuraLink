@@ -134,7 +134,8 @@ class MainActivity : ComponentActivity() {
                             onExportDiagnostics = viewModel::exportDiagnostics,
                             onRefreshNotifications = viewModel::loadNotifications,
                             onAddComment = viewModel::addFeedbackComment,
-                            onRefreshKnowledge = viewModel::loadKnowledge
+                            onRefreshKnowledge = viewModel::loadKnowledge,
+                            onOpenKnowledgeDetail = viewModel::loadKnowledgeDetail
                             )
                         }
                     }

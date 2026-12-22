@@ -68,6 +68,7 @@ import dev.auralink.data.ChatInfo
 import dev.auralink.data.FeedbackTicket
 import dev.auralink.data.NotificationItem
 import dev.auralink.data.KnowledgeBase
+import dev.auralink.data.KnowledgeBaseDetail
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -177,7 +178,8 @@ fun HomeScreen(
     onExportDiagnostics: (String) -> Unit = {},
     onRefreshNotifications: () -> Unit = {},
     onAddComment: (String, String) -> Unit = { _, _ -> },
-    onRefreshKnowledge: () -> Unit = {}
+    onRefreshKnowledge: () -> Unit = {},
+    onOpenKnowledgeDetail: (String) -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -329,7 +331,8 @@ fun HomeScreen(
                 onExportDiagnostics = onExportDiagnostics,
                 onRefreshNotifications = onRefreshNotifications,
                 onAddComment = onAddComment,
-                onRefreshKnowledge = onRefreshKnowledge
+                onRefreshKnowledge = onRefreshKnowledge,
+                onOpenKnowledgeDetail = onOpenKnowledgeDetail
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -402,7 +405,8 @@ private fun ConnectedContent(
     onExportDiagnostics: (String) -> Unit,
     onRefreshNotifications: () -> Unit,
     onAddComment: (String, String) -> Unit,
-    onRefreshKnowledge: () -> Unit
+    onRefreshKnowledge: () -> Unit,
+    onOpenKnowledgeDetail: (String) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -539,7 +543,9 @@ private fun ConnectedContent(
                     onRefreshNotifications = onRefreshNotifications,
                     onAddComment = onAddComment,
                     knowledgeView = state.knowledgeView,
+                    kbDetail = state.kbDetail,
                     onRefreshKnowledge = onRefreshKnowledge,
+                    onOpenKnowledgeDetail = onOpenKnowledgeDetail,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1622,7 +1628,9 @@ private fun MineTab(
     onSubmitFeedback: (String, String, String) -> Unit,
     onAddComment: (String, String) -> Unit,
     knowledgeView: LoadState<List<KnowledgeBase>>,
+    kbDetail: LoadState<KnowledgeBaseDetail?>,
     onRefreshKnowledge: () -> Unit,
+    onOpenKnowledgeDetail: (String) -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     diagnosticsExportMessage: String?,
@@ -1737,6 +1745,7 @@ private fun MineTab(
         }
 
         SectionCard("知识库（只读）") {
+            var kbDetailOpen by remember { mutableStateOf(false) }
             (knowledgeView as? LoadState.Ready)?.value?.let { list ->
                 if (list.isNotEmpty()) {
                     val docs = list.sumOf { it.documents ?: 0 }
@@ -1746,7 +1755,28 @@ private fun MineTab(
             }
             ReadOnlyRows("知识库", knowledgeView, onRefreshKnowledge, label = { k ->
                 (k.name ?: k.id) + (k.documents?.let { " · 文档 " + it } ?: "")
-            })
+            }, onItemClick = { k -> onOpenKnowledgeDetail(k.id); kbDetailOpen = true })
+            if (kbDetailOpen) {
+                AlertDialog(
+                    onDismissRequest = { kbDetailOpen = false },
+                    confirmButton = { TextButton(onClick = { kbDetailOpen = false }) { Text("关闭") } },
+                    title = { Text("知识库详情") },
+                    text = {
+                        when (kbDetail) {
+                            LoadState.Idle, LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            is LoadState.Failed -> Text(kbDetail.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            is LoadState.Ready -> {
+                                val d = kbDetail.value
+                                if (d == null) Text("未找到", style = MaterialTheme.typography.bodySmall) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("名称：" + (d.name ?: d.id), style = MaterialTheme.typography.bodyMedium)
+                                    Text("描述：" + (d.description ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                    Text("文档：" + (d.documents?.toString() ?: "—") + " · 切片：" + (d.chunks?.toString() ?: "—"), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
         }
 
         SectionCard("通知（只读）") {
