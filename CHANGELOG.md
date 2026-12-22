@@ -26,7 +26,7 @@
 - 后端测试 39 → **66**（queue 6、breaker 3、ratelimit 2、alerts 3、memory 1、pipeline 7、github +3、server +2）；`docs/SPEC-backend-M2.md`、`docs/acceptance-backend-M2.md`
 
 ### Docs
-- `docs/UI-REDESIGN-SHELL.md` 追加 §20「开发与运行」、§21「安全与权限」、§22「界面语言」（不改写既有章节）：开发环境/启动构建/模型源接口接线（标示契约 minor 或后端独立接口）、版本与灰度、排障与 profile 备份回滚、观测与审计入口；凭据掩码、权限分级、写操作与清空上下文确认、幂等+expectedVersion、traceId 审计入哈希链、三类用量口径与降级原因码
+- `docs/UI-REDESIGN-SHELL.md` 追加 §20「开发与运行」、§21「安全与权限」、§22「界面语言」、§23「远程 / 多主机」（不改写既有章节）：开发环境/启动构建/模型源接口接线（标示契约 minor 或后端独立接口）、版本与灰度、排障与 profile 备份回滚、观测与审计入口；凭据掩码、权限分级、写操作与清空上下文确认、幂等+expectedVersion、traceId 审计入哈希链、三类用量口径与降级原因码
 - 新增 `docs/UI-REDESIGN-SHELL.md`：工具优先前端设计（底部三核心 + 左右侧栏 + 路由表 + 扩展机制）；补充宠物域（小屋/世界/记忆/生活/表达/设置 + 渠道接入 + 多模态看图/看视频/生图/说话），并在 `docs/ROADMAP-overall.md` 增补 v0.11b–v0.11d 排期
 - README 版本状态对齐 v0.6.1：前端承载由「三模式」更正为「双模式（原生 / DSH 原生 Web）」，移除已下线的独立 SPA 描述，补齐 v0.4–v0.6 能力清单
 - `docs/STATUS.md` 补 2026-12-22 复验证据（构建 20s；JVM 27/27、契约 21/21、适配层 26/26；镜像 122 文件哈希一致）与 GitHub 远端修正记录（`v6r5/AuraLink`）
@@ -38,6 +38,29 @@
 - 新增 `tools/sync-shared.sh push|pull|diff`：容器工程 ↔ `/sdcard/dsh/AuraLink` 备份与恢复（pull 时旧目录改名 `.bak-<时间戳>`），diff 为逐文件哈希
 - 文档：`INSTALL.md` 增加「从共享存储构建」、`RUNBOOK-SELFCHECK.md` 增加「工程恢复」步骤
 - `tools/sync-shared.sh diff` 修正误报：比较时排除 `.git`，与 `push` 的排除集合对齐（此前因镜像不含 `.git` 而恒报差异）
+
+## [0.10.1] - 2026-12-22
+
+### Added
+- **工具优先壳（UI-REDESIGN-SHELL Phase 1–4）**：`ui/shell/AppShell.kt` 顶栏（返回/侧栏开关 + 标题 + 主机徽标 + 刷新 + 状态角标/离线标记）+ 固定 3 核心底栏（收件箱/任务/我的，角标仅真实 ready 数据）+ 响应式布局（<600dp 双模态抽屉、600–839dp 左栏常驻 + 右抽屉、≥840dp 双侧栏常驻；单抽屉；遮罩/返回键优先关抽屉；折叠为 72/56dp 图标栏）
+- 左侧栏（当前主机卡 + 其它主机切换 + 派活/刷新 + 收件箱/任务筛选写路由 query + 本地审计/后端健康 + 扩展导航区「暂无扩展」）与右侧栏（主机状态 + 待办与队列 + 当前任务上下文快捷动作 + 最近活动前 5 条 + 快捷运维 + 扩展区块）
+- 路由模型 `ui/shell/Route.kt`：`Route`（Inbox/Tasks/Me/TaskDetail/Audit/BackendHealth/Extension/NotFound）、`RouteCodec` path/query 编解码、`NavState` 返回栈（压栈/回退/清栈/上限 32）、`routeTitle`
+- 扩展注册表 `ui/shell/FeatureRegistry.kt`：`FeatureModule` / `FeatureEntry`（SidebarNav/WorkbenchCard/ToolRow）/ 槽位与卡片上限 / 能力门禁（`CAPABILITY_UNAVAILABLE`、`CAPABILITY_NOT_READY:<key>:<status>`、`WRITE_SCOPE_REQUIRED`）/ 路由解析（Core/Extension/Unavailable/NotFound）/ `parentCore` 底栏归属；生产注册表为空，不预建业务页
+- 任务状态筛选 `ui/shell/TaskFilters.kt`（全部/运行中/已暂停/已完成/失败；live/persisted 映射；未知筛选精确匹配），侧栏计数与列表共用
+- 后端健康独立页 `/ops/backend-health`（「我的」保留入口按钮）；壳内 404 与扩展未注册/不可用原因码视图；`UiPrefs` 持久化左右侧栏折叠偏好
+- 单测：`RouteTest` 27、`FeatureRegistryTest` 17、`TaskFiltersTest` 7（JVM 44 → **95**）
+
+### Changed
+- `UiState` 以 `nav: NavState` 替代 `tab` / `selectedTaskId` / `auditOpen` 字段（三者改为路由派生属性）；ViewModel 新增 `openRoute` / `navigateBack` / `openBackendHealth` / `toggleLeftSidebar` / `toggleRightSidebar`；连接成功回到当前核心根路由并清栈
+- `HomeScreen` 移除旧 `Scaffold/TopAppBar/TabRow`，改为 `AppShell` + 按路由渲染；收件箱/任务支持筛选（无结果给「查看全部」）；全局降级/离线/Keystore 警告条在连接后所有路由顶部统一显示
+- versionCode 12 / versionName 0.10.1
+
+### Docs
+- 新增 `docs/SPEC-v0.10.1.md`、`docs/acceptance-v0.10.1.md`；README / STATUS / ROADMAP 同步
+
+### Notes
+- 真机界面（窄/中/宽屏、抽屉、返回键、折叠持久化、明暗主题）未验证，需安装 0.10.1 APK 后确认
+- 不引入 Navigation-Compose 或其它新依赖；不改契约、不新增权限
 
 ## [0.10.0] - 2026-12-22
 
