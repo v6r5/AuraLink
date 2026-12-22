@@ -76,3 +76,13 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 14 / 0.11.1-debu
 - 应用名：AuraLink；applicationId：`dev.auralink`（debug 为 `.debug`）
 - minSdk 26 / target & compileSdk 35；JDK 17；AGP 8.7.3；Gradle 8.9；Kotlin 2.0.21
 - 仓库名暂定 `AuraLink`；许可待定
+
+## 增量进度（2026-12-22 · 本轮批次 v0.11.3 / v0.13 / v0.14 部分）
+
+- **v0.11.3 外部应用入口**：Park 引导安装（白名单→空间→下载→SHA-256→系统安装器），SPEC/acceptance/ADR 0009；已提交。
+- **v0.13 只读扩域（C 类）**：适配层 + App「我的」增 `/agents`、`/projects`、`/maintenance` 三块只读投影（provider 注入 + normalize + 四态 UI + 能力门禁）。**FILE-001/002 阻塞**：`/files/list` 需 root=宿主声明允许根，契约 v1 未暴露，见 `docs/CONTRACT-MINOR-PROPOSAL-v1.1.md`。
+- **v0.14 部分**：`我的` 增「关于 / 自检」「离线队列」只读卡片（SET-008/AUDIT-001/AUDIT-005 简化）。待做 HOME-001 聚合首页、AUDIT-002/004/006、SET-002/003。
+- **规划**：`docs/GAP-vs-page-spec.md`（97 页×代码×契约差距）、`docs/CONTRACT-MINOR-PROPOSAL-v1.1.md`（D 类域加法式契约提案，待拍板）。
+- **本轮全量验证**：契约 24/24、适配层 47/47、后端 66/66、JVM 167/167、`assembleDebug` 产物 `app-debug.apk` 11,387,197 B。
+- **阻塞/待拍板**：① 契约 minor v1.1（对话/通知/知识库等 D 类域，公共 API 面）需批准；② IA 3-Tab vs 规格 5-Tab（默认保留 3-Tab + 扩展）；③ 真机/模拟器未接（Shizuku 未起、白名单空），UI 仅编译验，像素未验。
+
