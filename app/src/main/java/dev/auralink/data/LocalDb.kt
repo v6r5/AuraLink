@@ -187,6 +187,16 @@ class LocalDb(context: Context) : SQLiteOpenHelper(
         return profile.copy(id = id)
     }
 
+    /** 仅更新 token 列（Keystore 迁移/降级时使用，不触碰其它字段）。 */
+    fun updateHostToken(id: String, token: String) {
+        writableDatabase.update(
+            "hosts",
+            ContentValues().apply { put("token", token) },
+            "id = ?",
+            arrayOf(id)
+        )
+    }
+
     fun deleteHost(id: String) {
         writableDatabase.delete("hosts", "id = ?", arrayOf(id))
         if (activeHost()?.id == id) {

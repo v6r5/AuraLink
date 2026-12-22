@@ -278,6 +278,9 @@ private fun ConnectedContent(
         if (connection.offline) {
             add("主机离线：连续 ${connection.probeFailures} 次探活失败，页面数据可能已过期")
         }
+        if (state.tokenVaultDegraded) {
+            add("token 安全存储不可用：token 仅保存在内存中，重启 App 后需要重新输入")
+        }
         val unavailable = meta.capabilities.filter { it.status != "ready" }
         if (unavailable.isNotEmpty()) {
             add(
@@ -1112,6 +1115,16 @@ private fun MineTab(
                 onClick = onOpenAudit,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("查看审计日志") }
+        }
+
+        SectionCard("权限与隐私") {
+            Text(
+                text = "• 网络（INTERNET）：仅用于连接你填写的 DSH 宿主与 PR Agent 后端。\n" +
+                    "• 设备 token：经 Android Keystore 的 AES-256-GCM 加密后保存在本机私有 SQLite，不写日志；系统备份已关闭（allowBackup=false）。\n" +
+                    "• 未申请存储、通讯录、位置、悬浮窗等运行时权限；本地审计文本导出通过剪贴板，由你主动粘贴。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         SectionCard("后端健康（PR Agent）") {

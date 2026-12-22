@@ -29,6 +29,25 @@
 - 文档：`INSTALL.md` 增加「从共享存储构建」、`RUNBOOK-SELFCHECK.md` 增加「工程恢复」步骤
 - `tools/sync-shared.sh diff` 修正误报：比较时排除 `.git`，与 `push` 的排除集合对齐（此前因镜像不含 `.git` 而恒报差异）
 
+## [0.10.0] - 2026-12-22
+
+### Added
+- **设备 token 迁 Android Keystore（G-24 / H-18 App 侧）**：新增 `TokenCipher`（AES-256-GCM、随机 IV、`enc:v1:` 前缀）与 `TokenVault`（AndroidKeyStore，别名 `auralink_token_vault_v1`）；`HostStore` 保存密文、读取解密，旧版 SQLite/SharedPreferences 明文 token 首次读取自动迁移并清除旧明文
+- **Keystore 降级**：不可用/加解密失败时磁盘不写明文、token 仅留内存并置位 `tokenStorageDegraded`，首页警告条提示重启后需重输
+- **权限与隐私说明**：连接页新增说明与版本号；「我的 → 权限与隐私」列出仅 INTERNET 权限、token 加密保存、allowBackup=false、不申请存储/通讯录/位置/悬浮窗
+- **依赖安全扫描（H-22）**：新增 `.github/dependabot.yml`（github-actions / backend npm / adapter npm / gradle）
+- `TokenCipherTest` 5 条（JVM 44）
+
+### Changed
+- versionCode 11 / versionName 0.10.0
+- `LocalDb.updateHostToken` 仅更新 token 列
+
+### Docs
+- 新增 `docs/SPEC-v0.10.md`、`docs/acceptance-v0.10.md`；README/STATUS/ROADMAP 同步
+
+### Notes
+- 真机 Keystore 迁移与降级提示未验证（需覆盖安装 0.10 后真机确认）
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

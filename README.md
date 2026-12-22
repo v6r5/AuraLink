@@ -4,7 +4,7 @@
 
 **最终目标**：可视化工作台 · 记忆引擎 · 桌宠世界 · vibecoding · SDD 规范驱动开发 · GitHub 管理。
 
-**当前状态**：`v0.9.0-debug` —— 只读投影 + 写路径（派活 / 停止 / 审批 / 对话）+ 多主机与本地审计 + 断网入队 + 前端双模式（原生 / DSH 原生 Web）+ 前台健康探测 + 事件流增量刷新（`GET /events` 游标）+ 审批队列 + **traceId 全链路 / 本地审计查看 / 后端 `/health` 分项**；PR Agent 后端 M0 已实现。详见 [docs/STATUS.md](docs/STATUS.md)、[docs/SPEC-v0.9.md](docs/SPEC-v0.9.md)。
+**当前状态**：`v0.10.0-debug` —— 只读投影 + 写路径（派活 / 停止 / 审批 / 对话）+ 多主机与本地审计 + 断网入队 + 前端双模式（原生 / DSH 原生 Web）+ 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计查看 / 后端 `/health` 分项 + **token 迁 Android Keystore / 权限说明 / 依赖扫描**；PR Agent 后端 M0/M1 已实现。详见 [docs/STATUS.md](docs/STATUS.md)、[docs/SPEC-v0.10.md](docs/SPEC-v0.10.md)。
 
 **边界**：本仓库只做**原生控制台**（Kotlin + Compose，默认原生壳；可选内置 WebView 承载宿主 Web，ADR 0005 / A24，D7 已部分撤销），沙箱部署 / Gecko 内核 / 开机自启属一体式方案（DSHBox 口径，A20），两者共用 `/host-adapter/v1`。手机侧完整使用链条见 [docs/DEPLOYMENT-GUIDE.md](docs/DEPLOYMENT-GUIDE.md)。
 
@@ -23,6 +23,7 @@
 - v0.7：事件流增量刷新（`GET /events` 游标、`gap` 断档提示 + 全量重取、最近活动卡片）+ 适配层事件差分与审批提供方注入
 - v0.8：收件箱顶部「待审批」队列（能力门禁、无 provider 显示 `NO_PROVIDER`、点选展开同意/拒绝、冲突重取、离线入队）；适配层插件支持注入 `approvalProvider`，`dev-mock-host --approvals` 演示
 - v0.9：traceId 全链路（App→适配层→后端）、本地审计只读页（类型/时间筛选+文本导出）、「我的」后端 `/health` 分项展示
+- v0.10：设备 token 迁 Android Keystore（AES-256-GCM + 旧数据自动迁移/降级提示）、权限与隐私说明、Dependabot 依赖扫描
 - 保存连接、重试、更换主机、断开连接
 
 ## 明确不做（当前）
@@ -99,6 +100,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [docs/STATUS.md](docs/STATUS.md) —— 当前版本、验证证据、待用户拍板项
 - [docs/SPEC-v0.3.md](docs/SPEC-v0.3.md) —— 写路径规格与验收项（v0.1/v0.2 同名文件保留）
 - [docs/SPEC-v0.9.md](docs/SPEC-v0.9.md) / [docs/acceptance-v0.9.md](docs/acceptance-v0.9.md) —— 可观测打通（traceId / 本地审计 / 后端 health）
+- [docs/SPEC-v0.10.md](docs/SPEC-v0.10.md) / [docs/acceptance-v0.10.md](docs/acceptance-v0.10.md) —— 安全收口（Keystore token / 权限说明 / 依赖扫描）
 - [docs/SPEC-adapter-v0.3.md](docs/SPEC-adapter-v0.3.md) —— 适配层写端点实现说明
 - [docs/DEPLOYMENT-GUIDE.md](docs/DEPLOYMENT-GUIDE.md) —— 手机端安装/权限/配对/保活/运维
 - [docs/UPGRADE-GUIDE.md](docs/UPGRADE-GUIDE.md) —— 升级、备份、回滚（三条升级线）

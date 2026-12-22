@@ -91,6 +91,8 @@ data class UiState(
     val chat: ChatUi = ChatUi(),
     /** 本地待发写队列条数（outbox）；>0 时「我的」显示入口。 */
     val outboxPending: Int = 0,
+    /** token 安全存储降级（Keystore 不可用，仅内存保存，重启需重输）时置位。 */
+    val tokenVaultDegraded: Boolean = false,
     /** 本地审计查看页（v0.9）：只读投影，支持类型/时间筛选与文本导出。 */
     val auditOpen: Boolean = false,
     val audit: LoadState<List<AuditEntry>> = LoadState.Idle,
@@ -170,7 +172,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 connection = Connection.Connecting,
                 hosts = savedHosts,
                 frontMode = uiPrefs.frontMode(),
-                backendUrl = uiPrefs.backendUrl()
+                backendUrl = uiPrefs.backendUrl(),
+                tokenVaultDegraded = store.tokenStorageDegraded
             )
             connect(restoring = true)
         } else {
@@ -179,6 +182,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                     hosts = savedHosts,
                     frontMode = uiPrefs.frontMode(),
                     backendUrl = uiPrefs.backendUrl(),
+                    tokenVaultDegraded = store.tokenStorageDegraded,
                     outboxPending = runCatching { store.pendingCount() }.getOrDefault(0)
                 )
             }
@@ -1086,6 +1090,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             approvalUi = ApprovalUi(),
                             auditOpen = false,
                             audit = LoadState.Idle,
+                            tokenVaultDegraded = store.tokenStorageDegraded,
                             tasks = LoadState.Idle,
                             loadingMoreTasks = false,
                             loadMoreError = null,

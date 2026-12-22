@@ -112,7 +112,7 @@ fun ConnectScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "仅本机地址允许 http；远程主机必须 https。token 只保存在本机私有存储，不写日志。",
+                    text = "仅本机地址允许 http；远程主机必须 https。token 经 Android Keystore（AES-256-GCM）加密后保存在本机私有数据库，不写日志、不参与系统备份。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -157,9 +157,16 @@ fun ConnectScreen(
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "v0.1 · 契约 v1.0 · 不伪造数据",
+            text = "v0.10 · 契约 v1.0 · 不伪造数据",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "权限与隐私：仅申请网络权限（INTERNET）用于连接你填写的宿主；不读取通讯录/存储/位置，不申请悬浮窗权限。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
     }
 }

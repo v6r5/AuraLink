@@ -1,9 +1,9 @@
-# 状态（2026-12-22 · v0.9.0 + Backend M0）
+# 状态（2026-12-22 · v0.10.0 + Backend M1）
 
 ## 当前版本
 
-`v0.9.0-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测 + 事件流增量刷新（`GET /events` 游标）+ 审批队列 + **traceId 全链路 / 本地审计页 / 后端 `/health` 分项**。
-APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 10 / 0.9.0-debug，10,267,295 B，sha256 `705095ce…2501`，2026-12-22 全量重建产物）。
+`v0.10.0-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计页 / 后端 `/health` 分项 + **token 迁 Android Keystore / 权限说明 / 依赖扫描**。
+APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 11 / 0.10.0-debug，10,283,679 B，sha256 `a070bd74…019f`，2026-12-22 全量重建产物）。
 
 ## 已完成
 
@@ -17,8 +17,9 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 10 / 0.9.0-debug
 - **Backend M1（可观测与安全底座）**：审计哈希链 + `audit:verify` CLI；GitHub App JWT/installation token + `/health` 真实连通性；`POST /github/webhook` HMAC 验签 + 输入校验 + 写审计；`src/validate.mjs` 与 `src/rules.mjs`（受保护路径/既有测试/仅格式化/大改动保护）；测试 39/39（见 `acceptance-backend-M1.md`）
 - **v0.9「可观测打通」**：`HostApi` 请求带 `X-Trace-Id` 并解析响应头 traceId；适配层沿用/重生成 + 响应头回传 + 可选请求日志；local audit v2（`trace_id`，`ALTER TABLE` 保留旧记录）；本地审计只读页（类型/时间筛选 + 文本导出）；「我的」后端 `/health` 四项分项展示与地址持久化（见 `SPEC-v0.9.md` / `acceptance-v0.9.md`）
 - **v0.9 真机审核（2026-12-22）**：真机连接 Mock 宿主 `127.0.0.1:3999`（`--approvals`）+ 后端 `127.0.0.1:8787`；待审批队列、本地审计（trace/筛选/导出文本）、后端健康分项、审批决定、任务/事件流/对话回归均正常（用户确认「全部正常」；后端日志 `03:35:41 UTC GET /health 200 degraded traceId=0a858d82…`）
+- **v0.10「安全收口」**：token 迁 Android Keystore（TokenCipher AES-256-GCM + TokenVault AndroidKeyStore；旧 SQLite/SharedPreferences 明文自动迁移并清除；不可用降级内存 + 首页提示）；权限与隐私说明（连接页 + 我的）；`.github/dependabot.yml` 四个生态；见 `SPEC-v0.10.md` / `acceptance-v0.10.md`
 - **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`/events`（快照差分 + 游标）、`/approvals*`（注入提供方）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）、`POST /tasks/{id}/messages`；Bearer 鉴权 + 版本协商 + 幂等回执 24h
-- **测试**：JVM 39/39、契约 22/22、适配层 31/31、后端 39/39
+- **测试**：JVM 44/44、契约 22/22、适配层 31/31、后端 39/39
 - **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/acceptance v0.1–v0.8、plan v0.1–v0.3、tasks v0.1–v0.4、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
 - **构建**：本地工具链（JDK 17 + SDK 35 + Gradle 8.9 + qemu aapt2）可产 debug/release；CI（契约测试 + 单测 + APK）/ Release（tag 触发、签名可选、SHA256）
 
