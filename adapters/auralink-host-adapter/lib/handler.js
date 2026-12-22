@@ -43,6 +43,9 @@ const NOTIFICATION_SETTINGS_FIELDS = new Set(['categories', 'dnd', 'sound', 'vib
 const MEMORY_PUT_FIELDS = new Set(['content', 'type', 'tags', 'expectedVersion']);
 /** v1.2 记忆导入受字段白名单（契约 body{records,scope}）。 */
 const MEMORY_IMPORT_FIELDS = new Set(['records', 'scope']);
+/** v1.2 记忆合并 / 策略写 受字段白名单。 */
+const MEMORY_MERGE_FIELDS = new Set(['absorbIds', 'expectedVersion']);
+const MEMORY_POLICIES_FIELDS = new Set(['policies', 'expectedVersion']);
 const TASK_ACTION_FIELDS = new Set(['action', 'expectedVersion']);
 const TASK_ACTIONS = new Set(['pause', 'resume', 'stop']);
 const TASK_MESSAGE_FIELDS = new Set(['text', 'mode']);
@@ -241,6 +244,16 @@ export function createAdapterHandler(options = {}) {
         services.memoryWriteProvider && typeof services.memoryWriteProvider.put === 'function'
             ? services.memoryWriteProvider
             : null;
+    const memoryMergeProvider =
+        services.memoryMergeProvider && typeof services.memoryMergeProvider.merge === 'function'
+            ? services.memoryMergeProvider
+            : null;
+    const memoryPoliciesProvider =
+        services.memoryPoliciesProvider &&
+        typeof services.memoryPoliciesProvider.get === 'function' &&
+        typeof services.memoryPoliciesProvider.put === 'function'
+            ? services.memoryPoliciesProvider
+            : null;
     const notificationSettingsProvider =
         services.notificationSettingsProvider &&
         typeof services.notificationSettingsProvider.get === 'function' &&
@@ -320,7 +333,7 @@ export function createAdapterHandler(options = {}) {
     } else {
         unavailableReasons.set('memory-write', 'NO_PROVIDER');
     }
-    if (memoryWriteProvider) {
+    if (memoryWriteProvider || memoryMergeProvider || memoryPoliciesProvider) {
         supported.add('memory-write');
         writable.add('memory-write');
     } else {
@@ -2206,6 +2219,104 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, payload);
     };
 
+    /** v1.2 记忆合并：POST /memories/{id}/merge（幂等 + expectedVersion）。 */
+    const normalizeMemoryMerge = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const out = {};
+        const id = nonEmptyString(raw.id);
+        if (id !== undefined) out.id = id;
+        if (Number.isInteger(raw.version)) out.version = raw.version;
+        if (Array.isArray(raw.absorbed)) out.absorbed = raw.absorbed;
+        return Object.keys(out).length > 0 ? out : null;
+    };
+
+    const handleMemoryMerge = async (req, res, scope, memoryId) => {
+        if (rejectScope(res, scope)) return;
+        if (!memoryMergeProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有记忆合并提供方', { reason: 'NO_PROVIDER' });
+        }
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (error) { return sendError(res, 400, 'VALIDATION_FAILED', error.message, { reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY' }); }
+        const unknown = Object.keys(body).find((field) => !MEMORY_MERGE_FIELDS.has(field));
+        if (unknown) return sendError(res, 400, 'UNSUPPORTED_FIELD', `宿主未受理字段：${unknown}`, { field: unknown });
+        if (!Array.isArray(body.absorbIds) || body.absorbIds.length === 0) {
+            return sendError(res, 400, 'VALIDATION_FAILED', 'absorbIds 必填且非空', { reason: 'INVALID_BODY' });
+        }
+        if (!Number.isInteger(body.expectedVersion)) {
+            return sendError(res, 400, 'VALIDATION_FAILED', '缺少 expectedVersion', { reason: 'EXPECTED_VERSION_REQUIRED' });
+        }
+        const fingerprint = fingerprintOf({ endpoint: 'POST /memories/{id}/merge', memoryId, absorbIds: body.absorbIds, expectedVersion: body.expectedVersion });
+        if (replay(res, key, fingerprint)) return;
+        let saved;
+        try {
+            saved = await memoryMergeProvider.merge({ id: memoryId, absorbIds: body.absorbIds, expectedVersion: body.expectedVersion });
+        } catch (error) {
+            const code = error && error.code;
+            if (code === 'VERSION_CONFLICT') return sendError(res, 409, 'CONFLICT', '记忆版本冲突', { reason: code });
+            if (code === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '记忆不存在');
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '记忆合并提供方失败', { reason: code || 'UPSTREAM_ERROR' });
+        }
+        const normalized = normalizeMemoryMerge(saved);
+        if (!normalized) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '记忆合并提供方返回的数据不合法');
+        const payload = envelope(normalized, availability('ready', [], 'memoryMergeProvider'));
+        remember(key, fingerprint, 200, payload);
+        return send(res, 200, payload);
+    };
+
+    /** v1.2 记忆策略：GET 读 / PUT 写（幂等 + expectedVersion）。 */
+    const normalizeMemoryPolicies = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const out = {};
+        if (Array.isArray(raw.policies)) out.policies = raw.policies;
+        if (Number.isInteger(raw.version)) out.version = raw.version;
+        return Object.keys(out).length > 0 ? out : null;
+    };
+
+    const handleMemoryPolicies = async (req, res, scope) => {
+        if (!memoryPoliciesProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有记忆策略提供方', { reason: 'NO_PROVIDER' });
+        }
+        if (req.method === 'GET') {
+            let raw;
+            try { raw = await memoryPoliciesProvider.get(); }
+            catch (error) { return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '记忆策略提供方失败', { reason: (error && error.code) || 'UPSTREAM_ERROR' }); }
+            const normalized = normalizeMemoryPolicies(raw);
+            if (!normalized) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '记忆策略提供方返回的数据不合法');
+            return send(res, 200, envelope(normalized, availability('ready', [], 'memoryPoliciesProvider')));
+        }
+        if (rejectScope(res, scope)) return;
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (error) { return sendError(res, 400, 'VALIDATION_FAILED', error.message, { reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY' }); }
+        const unknown = Object.keys(body).find((field) => !MEMORY_POLICIES_FIELDS.has(field));
+        if (unknown) return sendError(res, 400, 'UNSUPPORTED_FIELD', `宿主未受理字段：${unknown}`, { field: unknown });
+        if (!Array.isArray(body.policies)) {
+            return sendError(res, 400, 'VALIDATION_FAILED', 'policies 必填', { reason: 'INVALID_BODY' });
+        }
+        if (!Number.isInteger(body.expectedVersion)) {
+            return sendError(res, 400, 'VALIDATION_FAILED', '缺少 expectedVersion', { reason: 'EXPECTED_VERSION_REQUIRED' });
+        }
+        const fingerprint = fingerprintOf({ endpoint: 'PUT /memory-policies', policies: body.policies, expectedVersion: body.expectedVersion });
+        if (replay(res, key, fingerprint)) return;
+        let saved;
+        try { saved = await memoryPoliciesProvider.put({ policies: body.policies, expectedVersion: body.expectedVersion }); }
+        catch (error) {
+            const code = error && error.code;
+            if (code === 'VERSION_CONFLICT') return sendError(res, 409, 'CONFLICT', '记忆策略版本冲突', { reason: code });
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '记忆策略写失败', { reason: code || 'UPSTREAM_ERROR' });
+        }
+        const normalized = normalizeMemoryPolicies(saved);
+        if (!normalized) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '记忆策略提供方返回的数据不合法');
+        const payload = envelope(normalized, availability('ready', [], 'memoryPoliciesProvider'));
+        remember(key, fingerprint, 200, payload);
+        return send(res, 200, payload);
+    };
+
     /**
      * v1.2 记忆写入：PUT /memories/{id}（需 Idempotency-Key + expectedVersion）。
      * 软删/合并/导入不在此端点；provider 返回 {code} 按契约映射。
@@ -2470,6 +2581,19 @@ export function createAdapterHandler(options = {}) {
             // 4b-mem-import) 记忆导入（v1.2）：POST /memories/import
             if (method === 'POST' && path === '/memories/import') {
                 return handleMemoryImport(req, res, scope);
+            }
+
+            // 4b-mem-merge) 记忆合并（v1.2）：POST /memories/{id}/merge
+            if (method === 'POST' && /^\/memories\/[^/]+\/merge$/.test(path)) {
+                let mid;
+                try { mid = decodeURIComponent(path.slice('/memories/'.length, -'/merge'.length)); }
+                catch { return sendError(res, 400, 'VALIDATION_FAILED', '记忆 id 编码非法'); }
+                return handleMemoryMerge(req, res, scope, mid);
+            }
+
+            // 4b-mem-policies) 记忆策略（v1.2）：GET 读 / PUT 写
+            if (path === '/memory-policies' && (method === 'GET' || method === 'PUT')) {
+                return handleMemoryPolicies(req, res, scope);
             }
 
             // 4b-mem) 记忆写入（v1.2）：PUT /memories/{id}
