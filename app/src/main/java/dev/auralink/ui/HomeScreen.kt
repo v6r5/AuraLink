@@ -1616,6 +1616,16 @@ private fun MineTab(
             }
         }
 
+        SectionCard("离线队列") {
+            Text("待发送操作：" + outboxPending + " 条", style = MaterialTheme.typography.bodySmall)
+            if (outboxPending > 0) {
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onFlushOutbox) { Text("立即重发") }
+            } else {
+                Text("无待发送操作", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
         SectionCard("关于 / 自检") {
             val ctx = LocalContext.current
             val appVer = remember {
