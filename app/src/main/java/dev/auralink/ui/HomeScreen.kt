@@ -1649,6 +1649,13 @@ private fun MineTab(
             }
         }
 
+        SectionCard("语言与地区") {
+            val locale = java.util.Locale.getDefault()
+            Text("语言：" + locale.displayLanguage + "（" + locale.toLanguageTag() + "）", style = MaterialTheme.typography.bodySmall)
+            Text("时区：" + java.util.TimeZone.getDefault().id, style = MaterialTheme.typography.bodySmall)
+            Text("跟随系统；应用内切换待后续（契约/系统 API 支持后接入）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
         SectionCard("外观") {
             Text("主题", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
