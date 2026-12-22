@@ -63,6 +63,7 @@ export function apply(ctx, config = {}) {
     const knowledgeProvider = readInjected('knowledgeProvider') || config.knowledgeProvider;
     const pluginsProvider = readInjected('pluginsProvider') || config.pluginsProvider;
     const backupProvider = readInjected('backupProvider') || config.backupProvider;
+    const securityProvider = readInjected('securityProvider') || config.securityProvider;
 
     const handler = createAdapterHandler({
         hostId: config.hostId || 'dsh-local',
@@ -91,6 +92,7 @@ export function apply(ctx, config = {}) {
             knowledgeProvider,
             pluginsProvider,
             backupProvider,
+            securityProvider,
             // 写路径：派活 = 建会话 + 投提示词；停止 = 取消当前回合。
             sessionController: typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
         }

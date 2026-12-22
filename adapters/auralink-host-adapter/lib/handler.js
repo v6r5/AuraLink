@@ -147,7 +147,7 @@ function capabilityTable(checkedAt, supported, writable = new Set(), unavailable
     };
     const table = build(CAPABILITY_DEFS);
     // 适配层先行能力（契约 v1.1 待收编）：契约 CAPABILITY_DEFS 未含的键恒发出，缺 provider 时 unavailable+NO_PROVIDER。
-    for (const key of ['chats', 'feedback', 'notifications', 'knowledge', 'plugins', 'backup']) {
+    for (const key of ['chats', 'feedback', 'notifications', 'knowledge', 'plugins', 'backup', 'security']) {
         if (table[key]) continue;
         const ready = supported.has(key);
         table[key] = {
@@ -221,6 +221,8 @@ export function createAdapterHandler(options = {}) {
     const pluginsProvider = pickReadonlyProvider(services.pluginsProvider);
     // v0.21：备份只读（适配层先行）
     const backupProvider = pickReadonlyProvider(services.backupProvider);
+    // v0.22：安全只读（适配层先行）
+    const securityProvider = pickReadonlyProvider(services.securityProvider);
     const feedbackCreateProvider = services.feedbackProvider && typeof services.feedbackProvider.create === 'function' ? services.feedbackProvider : null;
     // v0.17 附件上传 / 诊断导出（adapter-first）
     const feedbackAttachProvider = services.feedbackProvider && typeof services.feedbackProvider.attach === 'function' ? services.feedbackProvider : null;
@@ -276,6 +278,7 @@ export function createAdapterHandler(options = {}) {
         ,['knowledge', knowledgeProvider]
         ,['plugins', pluginsProvider]
         ,['backup', backupProvider]
+        ,['security', securityProvider]
     ]) {
         if (provider) {
             supported.add(key);
@@ -1579,6 +1582,26 @@ export function createAdapterHandler(options = {}) {
         return items.length > 0 ? { items } : null;
     };
 
+    const normalizeSecurityItems = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const id = firstNonEmptyString(item.id, item.key, item.name);
+            if (id === undefined) continue;
+            const one = { id };
+            const title = nonEmptyString(item.title) || nonEmptyString(item.name);
+            if (title !== undefined) one.title = title;
+            const status = nonEmptyString(item.status);
+            if (status !== undefined) one.status = status;
+            const severity = nonEmptyString(item.severity);
+            if (severity !== undefined) one.severity = severity;
+            items.push(one);
+        }
+        return items.length > 0 ? { items } : null;
+    };
+
     const readonlyRoutes = [
         {
             path: '/memory',
@@ -1684,6 +1707,13 @@ export function createAdapterHandler(options = {}) {
             label: '备份',
             provider: backupProvider,
             normalize: normalizeBackups
+        },
+        {
+            path: '/security/summary',
+            key: 'security',
+            label: '安全',
+            provider: securityProvider,
+            normalize: normalizeSecurityItems
         }
     ];
 
