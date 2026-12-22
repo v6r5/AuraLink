@@ -289,6 +289,15 @@ data class FileListPage(
     val nextCursor: String? = null
 )
 
+// ---------- v0.25 文件内容只读（adapter-first） ----------
+
+data class FileContent(
+    val content: String,
+    val truncated: Boolean? = null,
+    val encoding: String? = null,
+    val size: Long? = null
+)
+
 // ---------- v0.17 反馈/工单只读（adapter-first） ----------
 
 data class FeedbackTicket(
@@ -577,6 +586,12 @@ class HostApi(
     fun fetchFiles(root: String, path: String = ""): ApiResult<FileListPage> {
         val q = "root=" + encodeQuery(root) + "&path=" + encodeQuery(path)
         return get("$baseUrl$ADAPTER_PREFIX/files/list?$q") { data, _ -> parseFiles(data) }
+    }
+
+    /** v0.25 文件内容只读（能力 files；文本上限由宿主裁剪并回传 truncated）。 */
+    fun fetchFileContent(root: String, path: String): ApiResult<FileContent> {
+        val q = "root=" + encodeQuery(root) + "&path=" + encodeQuery(path)
+        return get("$baseUrl$ADAPTER_PREFIX/files/content?$q") { data, _ -> parseFileContent(data) }
     }
 
     /** v0.17 反馈/工单列表只读（能力 feedback；适配层先行）。 */
@@ -1298,6 +1313,13 @@ internal fun parseFiles(data: JSONObject): FileListPage {
         nextCursor = data.optString("nextCursor", "").takeIf { it.isNotBlank() && it != "null" }
     )
 }
+
+internal fun parseFileContent(data: JSONObject): FileContent = FileContent(
+    content = data.optString("content", ""),
+    truncated = if (data.has("truncated") && !data.isNull("truncated")) data.optBoolean("truncated") else null,
+    encoding = data.optString("encoding", "").takeIf { it.isNotBlank() },
+    size = if (data.has("size") && !data.isNull("size")) data.optLong("size") else null
+)
 
 internal fun parseFeedbackTickets(data: JSONObject): List<FeedbackTicket> {
     val items = data.optJSONArray("items")?.objects() ?: emptyList()
