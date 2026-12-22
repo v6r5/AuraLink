@@ -39,6 +39,35 @@
 - 文档：`INSTALL.md` 增加「从共享存储构建」、`RUNBOOK-SELFCHECK.md` 增加「工程恢复」步骤
 - `tools/sync-shared.sh diff` 修正误报：比较时排除 `.git`，与 `push` 的排除集合对齐（此前因镜像不含 `.git` 而恒报差异）
 
+## [0.11.0] - 2026-12-22
+
+### Added
+- **记忆只读投影（全局记忆引擎）**：`GET /memory` 投影页 `/ext/memory`——摘要 + 条目列表 + 按 `kind` 筛选（真实计数）+ 只读导出文本（`buildMemoryExport`，不含 token，可复制到剪贴板）；`items=null`（宿主未提供）与空列表严格区分；App 不建第二套记忆库、不写入
+- **宠物域 P0（小屋 / 表达 / 设置）**：`FeatureModule(id=pet, parentCore=ME)` 接入 `/ext/pet/{house,expression,settings}`；左栏三个子入口 + 右栏「宠物状态」+ 「我的」工作台卡「宠物小屋」；`pageTitles` 与 `defaultSubPath=house`（v0.10.1 壳的路由标题/默认页）
+  - 小屋：Compose Canvas 2D 几何化身（颜色取自真实情绪）+ 名称（宿主人格优先、缺失回退本机名称）+ 6 情绪徽标（颜色 + 文字冗余）+ 互动按钮置灰（契约 v1 无写端点）
+  - 表达：只读化身/情绪 + 输入框与图片/视频/生图/说话全部置灰并显示 `UNSUPPORTED`（不假发送）
+  - 设置：本机名称保存（仅 `PetPrefs`，不写宿主）、皮肤单选（默认可选；大肥鱼两套 `PENDING_DECISION` 置灰并显示署名/许可/来源）、依赖与诊断
+- **宠物本机外观偏好** `PetPrefs`（`pet_prefs` SharedPreferences：名称 + 皮肤 id）与 `PetSkinCatalog`（默认几何 / deepseek-standard / deepseek-chibi；`SKIN_ASSET_PENDING_DECISION` 原因码）
+- **「我的」页与右栏摘要**：宠物小屋卡片（化身/名称/情绪/特征/进入小屋）与记忆摘要卡片；右栏「宠物状态」「记忆状态」区块（进入「我的」时懒加载三种只读投影）
+- **适配层三端点接线**：`memoryProvider` / `personaProvider` / `emotionProvider`（`ctx.get` 或 config 注入）→ `GET /memory`、`GET /persona`、`GET /emotion` 返回归一化只读投影；未注入仍 `503 CAPABILITY_UNAVAILABLE + NO_PROVIDER`，provider 抛错/非法 → `502 UPSTREAM_UNAVAILABLE`；meta 能力表随注入情况 ready/unavailable
+- 假宿主 `startMockHost({ memory, persona, emotion })` 同规则；`tools/dev-mock-host.mjs` 新增 `--memory` / `--pet`（演示记忆 3 条、小蓝人格 + calm 情绪）
+- 单测：`ReadOnlyProjectionTest` 6、`ReadOnlyEndpointTest` 3、`PetDomainTest` 10（JVM 98 → **117**）；适配层 31 → **35**、契约 22 → **24**
+
+### Changed
+- `UiState` 新增 `memory`/`persona`/`emotion` 只读投影与 `pet`（本机外观偏好）；`loadMemory/loadPersona/loadEmotion` 先做能力门禁（能力非 ready 不发请求、直接显示原因）；重连成功重置为 `Idle`，切主机后旧响应丢弃（比对 hostUrl）
+- 刷新按路由分派扩展到扩展页：`/ext/pet/*` 重取 persona+emotion，`/ext/memory` 重取 memory
+- `FeatureRegistry`：`FeatureEntry.SidebarNav.subPath`、`FeatureRoute.defaultSubPath`、`FeatureModule.pageTitles`（扩展子路由标题与默认页；未登记回退模块标题）
+- `MainActivity` 接入内置 `AppFeatures.registry` 与宠物/记忆回调；生产注册表由空表变为 pet + memory 两模块（底栏仍 3 项）
+- versionCode 13 / versionName 0.11.0
+
+### Docs
+- 新增 `docs/SPEC-v0.11.md`、`docs/acceptance-v0.11.md`；README / STATUS / ROADMAP 同步
+
+### Notes
+- 真机界面（化身渲染、置灰原因码、筛选与导出、明暗主题）未验证，需安装 0.11.0 APK 后确认
+- 宠物世界/记忆时间线/生活/皮肤素材（v0.11b）、多模态与模型余额（v0.11c）、渠道（v0.11d）未包含
+- 真实 DSH 宿主尚无 persona/emotion/memory provider 注入；仅假宿主与单测路径可用
+
 ## [0.10.1] - 2026-12-22
 
 ### Added

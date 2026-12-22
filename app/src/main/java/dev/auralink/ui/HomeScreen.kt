@@ -66,7 +66,10 @@ import dev.auralink.data.BackendCheck
 import dev.auralink.data.BackendHealth
 import dev.auralink.data.InboxCategory
 import dev.auralink.data.InboxItem
+import dev.auralink.data.Emotion
 import dev.auralink.data.InboxPage
+import dev.auralink.data.MemoryPage
+import dev.auralink.data.Persona
 import dev.auralink.data.TaskBlock
 import dev.auralink.data.TaskDetail
 import dev.auralink.data.TaskPage
@@ -136,7 +139,11 @@ fun HomeScreen(
     onToggleLeftSidebar: () -> Unit = {},
     onToggleMediumLeftSidebar: () -> Unit = {},
     onToggleRightSidebar: () -> Unit = {},
-    registry: FeatureRegistry = FeatureRegistry.EMPTY
+    registry: FeatureRegistry = FeatureRegistry.EMPTY,
+    onPetNameChange: (String) -> Unit = {},
+    onPetSkinChange: (String) -> Unit = {},
+    onRefreshPet: () -> Unit = {},
+    onRefreshMemory: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -165,6 +172,11 @@ fun HomeScreen(
                 onRetryApprovals()
             }
             is Route.Tasks -> onRetryTasks()
+            is Route.Extension -> when (route.moduleId) {
+                AppFeatures.PET_MODULE_ID -> onRefreshPet()
+                AppFeatures.MEMORY_MODULE_ID -> onRefreshMemory()
+                else -> onRefresh()
+            }
             else -> onRefresh()
         }
     }
@@ -263,7 +275,10 @@ fun HomeScreen(
                 onBackendUrlChange = onBackendUrlChange,
                 onCheckBackendHealth = onCheckBackendHealth,
                 onEditConnection = onEditConnection,
-                onDisconnect = onDisconnect
+                onDisconnect = onDisconnect,
+                onPetNameChange = onPetNameChange,
+                onPetSkinChange = onPetSkinChange,
+                onRefreshMemory = onRefreshMemory
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -312,7 +327,10 @@ private fun ConnectedContent(
     onBackendUrlChange: (String) -> Unit,
     onCheckBackendHealth: () -> Unit,
     onEditConnection: () -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onPetNameChange: (String) -> Unit,
+    onPetSkinChange: (String) -> Unit,
+    onRefreshMemory: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -412,6 +430,9 @@ private fun ConnectedContent(
                     onEditConnection = onEditConnection,
                     onDisconnect = onDisconnect,
                     registry = registry,
+                    persona = state.persona,
+                    emotion = state.emotion,
+                    memory = state.memory,
                     onOpenRoute = onOpenRoute
                 )
 
@@ -442,7 +463,11 @@ private fun ConnectedContent(
                     route = route,
                     registry = registry,
                     connection = connection,
-                    onOpenRoute = onOpenRoute
+                    state = state,
+                    onOpenRoute = onOpenRoute,
+                    onPetNameChange = onPetNameChange,
+                    onPetSkinChange = onPetSkinChange,
+                    onRefreshMemory = onRefreshMemory
                 )
 
                 is Route.NotFound -> NotFoundView(rawPath = route.rawPath, onOpenRoute = onOpenRoute)
@@ -580,29 +605,50 @@ private fun ExtensionRouteView(
     route: Route.Extension,
     registry: FeatureRegistry,
     connection: Connection.Connected,
-    onOpenRoute: (Route) -> Unit
+    state: UiState,
+    onOpenRoute: (Route) -> Unit,
+    onPetNameChange: (String) -> Unit,
+    onPetSkinChange: (String) -> Unit,
+    onRefreshMemory: () -> Unit
 ) {
     when (val resolution = registry.resolve(route, capabilityStatusMap(connection))) {
-        is RouteResolution.Extension -> Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "模块「${resolution.module.title}」",
-                style = MaterialTheme.typography.titleMedium
+        is RouteResolution.Extension -> when (resolution.module.id) {
+            AppFeatures.PET_MODULE_ID -> PetRouteView(
+                page = resolution.subPath.ifBlank {
+                    resolution.module.route.defaultSubPath ?: "house"
+                },
+                state = state,
+                onOpenRoute = onOpenRoute,
+                onPetNameChange = onPetNameChange,
+                onPetSkinChange = onPetSkinChange
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "扩展模块已注册（/ext/${resolution.module.id}）；业务页面在后续里程碑接入，当前不预建任何业务页。",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+
+            AppFeatures.MEMORY_MODULE_ID -> MemoryRouteView(
+                memory = state.memory,
+                onRetry = onRefreshMemory
             )
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = { onOpenRoute(Route.Inbox()) }) { Text("返回收件箱") }
+
+            else -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "模块「${resolution.module.title}」",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "扩展模块已注册（/ext/${resolution.module.id}）；该模块业务页面尚未接入。",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = { onOpenRoute(Route.Me) }) { Text("返回我的") }
+            }
         }
 
         is RouteResolution.Unavailable -> Column(
@@ -623,7 +669,7 @@ private fun ExtensionRouteView(
                 color = MaterialTheme.colorScheme.error
             )
             Spacer(Modifier.height(16.dp))
-            Button(onClick = { onOpenRoute(Route.Inbox()) }) { Text("返回收件箱") }
+            Button(onClick = { onOpenRoute(Route.Me) }) { Text("返回我的") }
         }
 
         is RouteResolution.NotFound -> NotFoundView(resolution.path, onOpenRoute)
@@ -1402,6 +1448,9 @@ private fun MineTab(
     onEditConnection: () -> Unit,
     onDisconnect: () -> Unit,
     registry: FeatureRegistry,
+    persona: LoadState<Persona>,
+    emotion: LoadState<Emotion>,
+    memory: LoadState<MemoryPage>,
     onOpenRoute: (Route) -> Unit
 ) {
     val meta = connection.meta
@@ -1583,7 +1632,10 @@ private fun MineTab(
             slot = WorkbenchSlot.ME_AFTER_TOOLS,
             registry = registry,
             connection = connection,
-            onOpenRoute = onOpenRoute
+            onOpenRoute = onOpenRoute,
+            persona = persona,
+            emotion = emotion,
+            memory = memory
         )
 
         Button(
@@ -1793,7 +1845,7 @@ private fun AuditList(entries: List<AuditEntry>) {
 }
 
 @Composable
-private fun FilterChipButton(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun FilterChipButton(label: String, selected: Boolean, onClick: () -> Unit) {
     if (selected) {
         Button(onClick = onClick) { Text(label) }
     } else {
@@ -1932,7 +1984,7 @@ internal fun NoticeBanner(text: String) {
 }
 
 @Composable
-private fun ErrorRetryView(message: String, onRetry: () -> Unit) {
+internal fun ErrorRetryView(message: String, onRetry: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2071,7 +2123,7 @@ private fun UnreachableView(
 }
 
 @Composable
-private fun CenteredStatus(message: String) {
+internal fun CenteredStatus(message: String) {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -2088,7 +2140,7 @@ private fun CenteredStatus(message: String) {
     }
 }
 
-private fun reasonSuffix(reasons: List<String>): String =
+internal fun reasonSuffix(reasons: List<String>): String =
     if (reasons.isEmpty()) "" else "（${reasons.joinToString("、")}）"
 
 internal fun formatTime(millis: Long): String =

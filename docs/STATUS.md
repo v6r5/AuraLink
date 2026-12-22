@@ -1,9 +1,9 @@
-# 状态（2026-12-22 · v0.10.1 + Backend M2）
+# 状态（2026-12-22 · v0.11.0 + Backend M2）
 
 ## 当前版本
 
-`v0.10.1-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计页 / 后端 `/health` 分项 + token 迁 Android Keystore / 权限说明 / 依赖扫描 + **工具优先壳（双侧栏 + 路由返回栈 + 扩展注册表，UI-REDESIGN Phase 1–4）**。
-APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 12 / 0.10.1-debug，10,414,809 B，sha256 `61e42316…57124`，2026-12-22 本地构建产物）。
+`v0.11.0-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计页 / 后端 `/health` 分项 + token 迁 Android Keystore / 权限说明 / 依赖扫描 + **工具优先壳（双侧栏 + 路由返回栈 + 扩展注册表，UI-REDESIGN Phase 1–4）** + **记忆只读投影 + 宠物域 P0（小屋/表达/设置）**。
+APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 13 / 0.11.0-debug，10,496,729 B，sha256 `07a3631e…0acb4`，2026-12-22 全量重建产物）。
 
 ## 已完成
 
@@ -21,14 +21,16 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 12 / 0.10.1-debu
 - **v0.10「安全收口」**：token 迁 Android Keystore（TokenCipher AES-256-GCM + TokenVault AndroidKeyStore；旧 SQLite/SharedPreferences 明文自动迁移并清除；不可用降级内存 + 首页提示）；权限与隐私说明（连接页 + 我的）；`.github/dependabot.yml` 四个生态；见 `SPEC-v0.10.md` / `acceptance-v0.10.md`
 - **v0.10.1「工具优先壳」**（UI-REDESIGN-SHELL Phase 1–4）：`ui/shell/` 新增 `AppShell`（顶栏 + 固定 3 核心底栏 + 响应式左右侧栏/模态抽屉 + 折叠持久化）、`Route`/`NavState` 路由返回栈、`FeatureRegistry` 编译期扩展注册表（槽位/能力门禁/路由解析，生产为空不预建业务页）、`TaskFilters`；`UiState` 用 `nav` 替代 `tab`/`selectedTaskId`/`auditOpen`（派生属性兼容）；左侧栏（主机/派活/刷新/收件箱与任务筛选/审计/后端健康/扩展区）与右侧栏（主机状态/待办队列/任务上下文/最近活动/快捷运维）；后端健康独立页 `/ops/backend-health`、壳内 404；见 `SPEC-v0.10.1.md` / `acceptance-v0.10.1.md`
 - **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`/events`（快照差分 + 游标）、`/approvals*`（注入提供方）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）、`POST /tasks/{id}/messages`；Bearer 鉴权 + 版本协商 + 幂等回执 24h
-- **测试**：JVM 98/98（含 Route 29 / FeatureRegistry 17 / TaskFilters 8）、契约 22/22、适配层 31/31、后端 66/66
+- **测试**：JVM 117/117（含 Route 29 / FeatureRegistry 17 / TaskFilters 8 / PetDomain 10 / ReadOnlyProjection 6 / ReadOnlyEndpoint 3）、契约 24/24、适配层 35/35、后端 66/66
 - **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/acceptance v0.1–v0.8、plan v0.1–v0.3、tasks v0.1–v0.4、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
 - **构建**：本地工具链（JDK 17 + SDK 35 + Gradle 8.9 + qemu aapt2）可产 debug/release；CI（契约测试 + 单测 + APK）/ Release（tag 触发、签名可选、SHA256）
 
+- **v0.11「记忆只读投影 + 宠物域 P0」**：`GET /memory` 只读页 `/ext/memory`（摘要/条目/kind 筛选/只读导出复制，`items=null` 与空列表区分，App 不建第二套记忆库）；宠物域 P0 `FeatureModule(id=pet, parentCore=ME)` → `/ext/pet/{house,expression,settings}`（Canvas 2D 化身 + 6 情绪色 + 名称以宿主人格优先、本机名称回退 + 互动/表达/宿主设置写入口一律置灰 `UNSUPPORTED`）；宠物本机外观偏好 `PetPrefs` + `PetSkinCatalog`（大肥鱼两套 `PENDING_DECISION` 不可选）；「我的」宠物/记忆卡片与右栏两个摘要区块；适配层可注入 `memoryProvider`/`personaProvider`/`emotionProvider` 接线三端点（未注入 503 `NO_PROVIDER`、非法 502 `UPSTREAM_UNAVAILABLE`），`dev-mock-host --memory --pet` 演示；见 `SPEC-v0.11.md` / `acceptance-v0.11.md`
 ## 本地验证（2026-12-21）
 
 - `tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 53s，41 任务全量执行
 - JVM 单测 27/27；契约 21/21；适配层 26/26
+- **v0.11.0 全量验证（2026-12-22）**：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 46s；JVM 117/117；契约 24/24、适配层 35/35、后端 66/66；APK 10,496,729 B，sha256 `07a3631e…0acb4`；`dev-mock-host 3998 --memory --pet` 冒烟：meta 三项 ready、/memory 3 条、/persona 小蓝、/emotion calm
 - **v0.10.1 全量验证（2026-12-22）**：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL 41s（`--rerun-tasks` 全量重建）；JVM 98/98；契约 22/22、适配层 31/31、后端 66/66；APK 10,414,809 B，sha256 `61e42316…57124`
 - **v0.4 数据层**：SQLite `hosts/audit/outbox`（`LocalDb.kt`），旧 SharedPreferences 自动迁移；「我的」Tab 列主机并切换
 - 全量复跑（2026-12-22）：JVM 27/27、契约 21/21、适配层 26/26；`assembleDebug` BUILD SUCCESSFUL

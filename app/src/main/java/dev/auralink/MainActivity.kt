@@ -90,7 +90,12 @@ class MainActivity : ComponentActivity() {
                             onOpenBackendHealth = viewModel::openBackendHealth,
                             onToggleLeftSidebar = viewModel::toggleLeftSidebar,
                             onToggleMediumLeftSidebar = viewModel::toggleMediumLeftSidebar,
-                            onToggleRightSidebar = viewModel::toggleRightSidebar
+                            onToggleRightSidebar = viewModel::toggleRightSidebar,
+                            registry = dev.auralink.ui.AppFeatures.registry,
+                            onPetNameChange = viewModel::setPetName,
+                            onPetSkinChange = viewModel::setPetSkin,
+                            onRefreshPet = viewModel::refreshPetData,
+                            onRefreshMemory = viewModel::loadMemory
                             )
                         }
                     }

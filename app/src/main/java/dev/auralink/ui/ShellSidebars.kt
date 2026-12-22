@@ -327,18 +327,37 @@ internal fun LeftSidebarContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                extensionEntries.forEach { registered ->
-                    val unavailable = registered.availability as? Availability.Unavailable
-                    SidebarRow(
-                        label = registered.entry.label,
-                        hint = unavailable?.reason,
-                        enabled = unavailable == null,
-                        selected = (route as? Route.Extension)?.moduleId == registered.module.id,
-                        onClick = {
-                            onOpenRoute(Route.Extension(registered.module.id))
-                            onDismiss()
-                        }
-                    )
+                // 同一模块有多个入口时（如宠物域的小屋/世界/…/设置）聚成一组并显示模块名；
+                // 单个入口保持原来的平铺样式。
+                extensionEntries.groupBy { it.module.id }.values.forEach { group ->
+                    val module = group.first().module
+                    if (group.size > 1) {
+                        Text(
+                            text = module.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                        )
+                    }
+                    group.forEach { registered ->
+                        val unavailable = registered.availability as? Availability.Unavailable
+                        val extension = route as? Route.Extension
+                        val selected = extension?.moduleId == registered.module.id &&
+                            (registered.entry.subPath.isEmpty() ||
+                                extension.subPath == registered.entry.subPath)
+                        SidebarRow(
+                            label = registered.entry.label,
+                            hint = unavailable?.reason,
+                            enabled = unavailable == null,
+                            selected = selected,
+                            onClick = {
+                                onOpenRoute(
+                                    Route.Extension(registered.module.id, registered.entry.subPath)
+                                )
+                                onDismiss()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -401,12 +420,19 @@ private fun LeftCollapsedRail(
             selected = route is Route.BackendHealth,
             onClick = { onOpenRoute(Route.BackendHealth) }
         )
-        extensionEntries.forEach { registered ->
+        extensionEntries.distinctBy { it.module.id }.forEach { registered ->
             RailButton(
                 label = registered.module.icon ?: registered.module.title.take(1),
                 selected = (route as? Route.Extension)?.moduleId == registered.module.id,
                 enabled = registered.availability is Availability.Available,
-                onClick = { onOpenRoute(Route.Extension(registered.module.id)) }
+                onClick = {
+                    onOpenRoute(
+                        Route.Extension(
+                            registered.module.id,
+                            registered.module.route.defaultSubPath ?: ""
+                        )
+                    )
+                }
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -621,16 +647,37 @@ internal fun RightSidebarContent(
                 )
             } else {
                 rightBlocks.forEach { registered ->
-                    val unavailable = registered.availability as? Availability.Unavailable
-                    SidebarRow(
-                        label = registered.entry.label,
-                        hint = unavailable?.reason,
-                        enabled = unavailable == null,
-                        onClick = {
-                            onOpenRoute(Route.Extension(registered.module.id))
-                            onDismiss()
+                    when (registered.module.id) {
+                        AppFeatures.PET_MODULE_ID -> PetStatusSummary(
+                            persona = state.persona,
+                            emotion = state.emotion,
+                            availability = registered.availability,
+                            onOpenRoute = onOpenRoute,
+                            onDismiss = onDismiss
+                        )
+
+                        AppFeatures.MEMORY_MODULE_ID -> MemoryStatusSummary(
+                            memory = state.memory,
+                            availability = registered.availability,
+                            onOpenRoute = onOpenRoute,
+                            onDismiss = onDismiss
+                        )
+
+                        else -> {
+                            val unavailable = registered.availability as? Availability.Unavailable
+                            SidebarRow(
+                                label = registered.entry.label,
+                                hint = unavailable?.reason,
+                                enabled = unavailable == null,
+                                onClick = {
+                                    onOpenRoute(
+                                        Route.Extension(registered.module.id, registered.entry.subPath)
+                                    )
+                                    onDismiss()
+                                }
+                            )
                         }
-                    )
+                    }
                 }
             }
         }
@@ -721,7 +768,7 @@ private fun SidebarHeader(title: String, actionLabel: String, onAction: () -> Un
 }
 
 @Composable
-private fun SidebarRow(
+internal fun SidebarRow(
     label: String,
     hint: String? = null,
     selected: Boolean = false,

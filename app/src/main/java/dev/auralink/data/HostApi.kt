@@ -157,6 +157,39 @@ data class ApprovalPage(
     val availability: Availability
 )
 
+// ---------- v0.11 记忆 / 人格 / 情绪只读投影 ----------
+
+data class MemoryItem(
+    val id: String,
+    val kind: String,
+    val text: String,
+    val at: String?,
+    val tags: List<String>,
+    val scope: String?
+)
+
+data class MemoryPage(
+    val summary: String,
+    /** null 表示宿主未提供 items（与空列表严格区分）。 */
+    val items: List<MemoryItem>?,
+    val availability: Availability
+)
+
+data class Persona(
+    val name: String?,
+    val summary: String?,
+    val traits: List<String>,
+    val availability: Availability
+)
+
+data class Emotion(
+    val mood: String?,
+    val intensity: Double?,
+    val updatedAt: String?,
+    val reason: String?,
+    val availability: Availability
+)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -272,6 +305,24 @@ class HostApi(
     fun fetchApprovals(): ApiResult<ApprovalPage> =
         get("$baseUrl$ADAPTER_PREFIX/approvals") { data, availability ->
             parseApprovals(data, availability)
+        }
+
+    /** 记忆只读投影（能力 memory 非 ready 时调用方不应发请求）。 */
+    fun fetchMemory(): ApiResult<MemoryPage> =
+        get("$baseUrl$ADAPTER_PREFIX/memory") { data, availability ->
+            parseMemory(data, availability)
+        }
+
+    /** 人格只读投影（能力 persona）。 */
+    fun fetchPersona(): ApiResult<Persona> =
+        get("$baseUrl$ADAPTER_PREFIX/persona") { data, availability ->
+            parsePersona(data, availability)
+        }
+
+    /** 情绪只读投影（能力 emotion）；情绪只来自宿主投影，不在 App 侧推算。 */
+    fun fetchEmotion(): ApiResult<Emotion> =
+        get("$baseUrl$ADAPTER_PREFIX/emotion") { data, availability ->
+            parseEmotion(data, availability)
         }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
@@ -712,6 +763,47 @@ internal fun parseApprovals(data: JSONObject, availability: Availability): Appro
         )
     }
     return ApprovalPage(items = items, availability = availability)
+}
+
+internal fun parseMemory(data: JSONObject, availability: Availability): MemoryPage {
+    val summary = data.optString("summary", "")
+    val itemsJson = data.optJSONArray("items")
+    val items = itemsJson?.objects()?.mapNotNull { obj ->
+        val text = obj.firstString("text", "content", "summary", "title")
+        if (text.isBlank()) return@mapNotNull null
+        MemoryItem(
+            id = obj.optString("id", ""),
+            kind = obj.firstString("kind", "type"),
+            text = text,
+            at = obj.optString("at", "").takeIf { it.isNotBlank() },
+            tags = obj.optJSONArray("tags").stringList().filter { it.isNotBlank() },
+            scope = obj.optString("scope", "").takeIf { it.isNotBlank() }
+        )
+    }
+    return MemoryPage(summary = summary, items = items, availability = availability)
+}
+
+internal fun parsePersona(data: JSONObject, availability: Availability): Persona = Persona(
+    name = data.firstString("name", "displayName", "title").takeIf { it.isNotBlank() },
+    summary = data.firstString("summary", "description", "persona").takeIf { it.isNotBlank() },
+    traits = data.optJSONArray("traits").stringList().filter { it.isNotBlank() },
+    availability = availability
+)
+
+internal fun parseEmotion(data: JSONObject, availability: Availability): Emotion {
+    val mood = data.firstString("mood", "emotion", "state").takeIf { it.isNotBlank() }
+    val intensity = if (data.has("intensity") && !data.isNull("intensity")) {
+        (data.opt("intensity") as? Number)?.toDouble()?.takeIf { it.isFinite() }
+    } else {
+        null
+    }
+    return Emotion(
+        mood = mood,
+        intensity = intensity,
+        updatedAt = data.firstString("updatedAt", "at").takeIf { it.isNotBlank() },
+        reason = data.optString("reason", "").takeIf { it.isNotBlank() },
+        availability = availability
+    )
 }
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {

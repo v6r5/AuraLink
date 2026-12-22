@@ -214,6 +214,9 @@ fun routeTitle(route: Route, registry: FeatureRegistry = FeatureRegistry.EMPTY):
     is Route.TaskDetail -> "任务详情"
     is Route.Audit -> "本地审计"
     is Route.BackendHealth -> "后端健康"
-    is Route.Extension -> registry.module(route.moduleId)?.title ?: "模块未注册"
+    is Route.Extension -> {
+        val module = registry.module(route.moduleId)
+        module?.pageTitles?.get(route.subPath) ?: module?.title ?: "模块未注册"
+    }
     is Route.NotFound -> "页面不存在"
 }

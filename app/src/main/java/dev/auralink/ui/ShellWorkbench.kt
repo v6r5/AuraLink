@@ -15,6 +15,9 @@ import dev.auralink.ui.shell.FeatureRegistry
 import dev.auralink.ui.shell.Route
 import dev.auralink.ui.shell.ToolSlot
 import dev.auralink.ui.shell.WorkbenchSlot
+import dev.auralink.data.Emotion
+import dev.auralink.data.MemoryPage
+import dev.auralink.data.Persona
 
 /**
  * 工作台槽位渲染（UI-REDESIGN-SHELL §5.2 / Phase 4）。
@@ -27,7 +30,10 @@ internal fun WorkbenchSlotHost(
     slot: WorkbenchSlot,
     registry: FeatureRegistry,
     connection: Connection.Connected?,
-    onOpenRoute: (Route) -> Unit
+    onOpenRoute: (Route) -> Unit,
+    persona: LoadState<Persona> = LoadState.Idle,
+    emotion: LoadState<Emotion> = LoadState.Idle,
+    memory: LoadState<MemoryPage> = LoadState.Idle
 ) {
     val cards = registry.workbenchCards(
         slot = slot,
@@ -46,13 +52,32 @@ internal fun WorkbenchSlotHost(
                     )
 
                     is Availability.Available -> {
-                        Text(
-                            text = "由扩展模块「${card.module.title}」提供",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        TextButton(onClick = { onOpenRoute(Route.Extension(card.module.id)) }) {
-                            Text("打开模块")
+                        when (card.module.id) {
+                            AppFeatures.PET_MODULE_ID -> {
+                                PetMiniCardBody(
+                                    persona = persona,
+                                    emotion = emotion,
+                                    onOpenRoute = onOpenRoute
+                                )
+                            }
+
+                            AppFeatures.MEMORY_MODULE_ID -> {
+                                MemorySummaryBody(
+                                    memory = memory,
+                                    onOpenRoute = onOpenRoute
+                                )
+                            }
+
+                            else -> {
+                                Text(
+                                    text = "由扩展模块「${card.module.title}」提供",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(onClick = { onOpenRoute(Route.Extension(card.module.id)) }) {
+                                    Text("打开模块")
+                                }
+                            }
                         }
                     }
                 }

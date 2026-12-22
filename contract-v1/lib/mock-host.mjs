@@ -89,7 +89,112 @@ function metaWithApprovals(meta){
   return clone;
 }
 
-export async function startMockHost({ port = 0, approvals = null } = {}){
+/** 只读投影归一化：与适配层同一套规则，不把 provider 内部结构透给 App。 */
+function nonEmptyString(value){
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+}
+
+function firstNonEmptyString(...values){
+  for(const value of values){
+    const found = nonEmptyString(value);
+    if(found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function uniqueStrings(values){
+  const out = [];
+  for(const value of values){
+    const found = nonEmptyString(value);
+    if(found !== undefined && !out.includes(found)) out.push(found);
+  }
+  return out;
+}
+
+function isPlainObject(value){
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function iso(value){
+  const time = typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+}
+
+function normalizeMemoryItem(raw){
+  if(!isPlainObject(raw)) return null;
+  const text = firstNonEmptyString(raw.text, raw.content, raw.summary, raw.title);
+  if(text === undefined) return null;
+  const item = { text };
+  const id = nonEmptyString(raw.id);
+  if(id !== undefined) item.id = id;
+  const kind = firstNonEmptyString(raw.kind, raw.type);
+  if(kind !== undefined) item.kind = kind;
+  const at = iso(raw.at) ?? iso(raw.createdAt) ?? iso(raw.updatedAt);
+  if(at !== undefined) item.at = at;
+  if(Array.isArray(raw.tags)){
+    const tags = uniqueStrings(raw.tags);
+    if(tags.length > 0) item.tags = tags;
+  }
+  const scope = nonEmptyString(raw.scope);
+  if(scope !== undefined) item.scope = scope;
+  return item;
+}
+
+function normalizeMemory(raw){
+  if(!isPlainObject(raw)) return null;
+  const hasSummary = typeof raw.summary === 'string';
+  const hasItems = Array.isArray(raw.items);
+  if(!hasSummary && !hasItems) return null;
+  const memory = { summary: hasSummary ? raw.summary : '' };
+  if(hasItems) memory.items = raw.items.map(normalizeMemoryItem).filter(Boolean);
+  return memory;
+}
+
+function normalizePersona(raw){
+  if(!isPlainObject(raw)) return null;
+  const persona = {};
+  const name = firstNonEmptyString(raw.name, raw.displayName, raw.title);
+  if(name !== undefined) persona.name = name;
+  const summary = firstNonEmptyString(raw.summary, raw.description, raw.persona);
+  if(summary !== undefined) persona.summary = summary;
+  if(Array.isArray(raw.traits)) persona.traits = uniqueStrings(raw.traits);
+  return persona;
+}
+
+function normalizeEmotion(raw){
+  if(!isPlainObject(raw)) return null;
+  const mood = firstNonEmptyString(raw.mood, raw.emotion, raw.state);
+  if(mood === undefined) return null;
+  const emotion = { mood };
+  if(typeof raw.intensity === 'number' && Number.isFinite(raw.intensity)) emotion.intensity = raw.intensity;
+  const updatedAt = iso(raw.updatedAt) ?? iso(raw.at);
+  if(updatedAt !== undefined) emotion.updatedAt = updatedAt;
+  const reason = nonEmptyString(raw.reason);
+  if(reason !== undefined) emotion.reason = reason;
+  return emotion;
+}
+
+const READONLY_PROJECTIONS = [
+  { path: '/memory', key: 'memory', label: '记忆', normalize: normalizeMemory },
+  { path: '/persona', key: 'persona', label: '人格', normalize: normalizePersona },
+  { path: '/emotion', key: 'emotion', label: '情绪', normalize: normalizeEmotion }
+];
+
+/** /meta：approvals 注入才 ready+writable；只读投影按注入情况标注 ready / unavailable+NO_PROVIDER。 */
+function metaWithProviders(meta, providers){
+  const clone = providers.approvals ? metaWithApprovals(meta) : JSON.parse(JSON.stringify(meta));
+  const caps = clone?.data?.capabilities;
+  for(const { key } of READONLY_PROJECTIONS){
+    if(!caps?.[key]) continue;
+    caps[key] = providers[key]
+      ? { ...caps[key], status: 'ready', writable: false, reasons: [] }
+      : { ...caps[key], status: 'unavailable', writable: false, reasons: ['NO_PROVIDER'] };
+  }
+  return clone;
+}
+
+export async function startMockHost({ port = 0, approvals = null, memory = null, persona = null, emotion = null } = {}){
+  const providers = { approvals, memory, persona, emotion };
   const idempotency = new Map();
   const server = http.createServer(async (req, res) => {
     try {
@@ -122,7 +227,7 @@ export async function startMockHost({ port = 0, approvals = null } = {}){
       }
 
       // ---- 系统端点 ----
-      if(method === 'GET' && path === '/meta') return send(res, 200, approvals ? metaWithApprovals(metaReady) : metaReady);
+      if(method === 'GET' && path === '/meta') return send(res, 200, metaWithProviders(metaReady, providers));
       if(method === 'GET' && path === '/health') return send(res, 200, healthOk);
       if(method === 'GET' && path.startsWith('/operations/')){
         if(path === '/operations/op_dispatch_1') return send(res, 200, operationsSucceeded);
@@ -190,6 +295,30 @@ export async function startMockHost({ port = 0, approvals = null } = {}){
         const payload = base({ approvalId, decision: body.decision, status: decided.status, approvalVersion: decided.version });
         commit(idempotency, ticket, 200, payload);
         return send(res, 200, payload);
+      }
+
+      // ---- 只读投影：默认无 provider（503 NO_PROVIDER），注入后走 provider ----
+      if(method === 'GET'){
+        const projection = READONLY_PROJECTIONS.find((p) => p.path === path);
+        if(projection){
+          const provider = providers[projection.key];
+          if(!provider){
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', `${projection.label}提供方未注入`, { reason: 'NO_PROVIDER' });
+          }
+          let raw;
+          try {
+            raw = await provider.get();
+          } catch (error) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', `读取${projection.label}失败`, {
+              reason: error?.code || 'UPSTREAM_ERROR'
+            });
+          }
+          const normalized = projection.normalize(raw);
+          if(!normalized){
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', `${projection.label}提供方返回的数据不合法`);
+          }
+          return send(res, 200, base(normalized));
+        }
       }
 
       // ---- 任务动作（写：幂等 + expectedVersion） ----

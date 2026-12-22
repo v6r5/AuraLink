@@ -20,6 +20,12 @@ import dev.auralink.data.HostUrl
 import dev.auralink.data.SidebarPrefs
 import dev.auralink.data.UiPrefs
 import dev.auralink.data.InboxPage
+import dev.auralink.data.Emotion
+import dev.auralink.data.MemoryPage
+import dev.auralink.data.Persona
+import dev.auralink.data.PetPrefs
+import dev.auralink.data.PetSkinCatalog
+import dev.auralink.data.PetUi
 import dev.auralink.data.TaskDetail
 import dev.auralink.data.TaskPage
 import dev.auralink.data.displayMessage
@@ -104,7 +110,13 @@ data class UiState(
     val backendUrl: String = "http://127.0.0.1:8787",
     val backendHealth: LoadState<BackendHealth> = LoadState.Idle,
     /** /events 增量游标与最近活动（只读投影）。 */
-    val events: EventFeed = EventFeed()
+    val events: EventFeed = EventFeed(),
+    /** v0.11 记忆 / 人格 / 情绪只读投影；只来自宿主，不在 App 侧推算。 */
+    val memory: LoadState<MemoryPage> = LoadState.Idle,
+    val persona: LoadState<Persona> = LoadState.Idle,
+    val emotion: LoadState<Emotion> = LoadState.Idle,
+    /** 宠物本机外观偏好；真实人格/情绪只来自宿主 persona/emotion 只读投影。 */
+    val pet: PetUi = PetUi()
 ) {
     val route: Route get() = nav.route
 
@@ -159,6 +171,7 @@ sealed interface WriteConfirm {
 class AuraLinkViewModel(application: Application) : AndroidViewModel(application) {
     private val store = HostStore(application)
     private val uiPrefs = UiPrefs(application)
+    private val petPrefs = PetPrefs(application)
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -170,6 +183,9 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var healthJob: Job? = null
     private var eventsJob: Job? = null
     private var approvalsJob: Job? = null
+    private var memoryJob: Job? = null
+    private var personaJob: Job? = null
+    private var emotionJob: Job? = null
     private val healthProbe = HealthProbe()
 
     /** 只保存在内存里，不进 UiState（避免被日志/状态快照带出）。 */
@@ -189,7 +205,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 sidebars = uiPrefs.sidebars(),
                 frontMode = uiPrefs.frontMode(),
                 backendUrl = uiPrefs.backendUrl(),
-                tokenVaultDegraded = store.tokenStorageDegraded
+                tokenVaultDegraded = store.tokenStorageDegraded,
+                pet = PetUi(name = petPrefs.name(), skinId = petPrefs.skinId())
             )
             connect(restoring = true)
         } else {
@@ -200,6 +217,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                     frontMode = uiPrefs.frontMode(),
                     backendUrl = uiPrefs.backendUrl(),
                     tokenVaultDegraded = store.tokenStorageDegraded,
+                    pet = PetUi(name = petPrefs.name(), skinId = petPrefs.skinId()),
                     outboxPending = runCatching { store.pendingCount() }.getOrDefault(0)
                 )
             }
@@ -350,9 +368,28 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             is Route.TaskDetail -> openTask(route.taskId)
             Route.Audit -> openAudit()
             Route.BackendHealth -> openBackendHealth()
-            is Route.Extension, is Route.NotFound -> _state.update {
+            is Route.Extension -> {
+                _state.update {
+                    if (it.route == route) it else it.copy(nav = it.nav.go(route))
+                }
+                ensureExtensionLoaded(route)
+            }
+
+            is Route.NotFound -> _state.update {
                 if (it.route == route) it else it.copy(nav = it.nav.go(route))
             }
+        }
+    }
+
+    /** 进入扩展页时按模块懒加载只读投影（pet → persona+emotion；memory → memory）。 */
+    private fun ensureExtensionLoaded(route: Route.Extension) {
+        when (route.moduleId) {
+            "pet" -> {
+                if (_state.value.persona is LoadState.Idle) loadPersona()
+                if (_state.value.emotion is LoadState.Idle) loadEmotion()
+            }
+
+            "memory" -> if (_state.value.memory is LoadState.Idle) loadMemory()
         }
     }
 
@@ -512,7 +549,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             // 界面偏好不随连接清除：断开后重连仍保留侧栏折叠/前端承载/后端地址。
             sidebars = uiPrefs.sidebars(),
             frontMode = uiPrefs.frontMode(),
-            backendUrl = uiPrefs.backendUrl()
+            backendUrl = uiPrefs.backendUrl(),
+            pet = PetUi(name = petPrefs.name(), skinId = petPrefs.skinId())
         )
     }
 
@@ -1124,6 +1162,97 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // ---------- v0.11 记忆 / 人格 / 情绪只读投影 ----------
+
+    /** 记忆只读投影（GET /memory）；能力 memory 非 ready 时直接显示原因，不发请求。 */
+    fun loadMemory() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "memory", "记忆")
+        if (gate != null) {
+            _state.update { it.copy(memory = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(memory = LoadState.Loading) }
+        memoryJob?.cancel()
+        memoryJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchMemory()
+            }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(memory = LoadState.Ready(result.value)) }
+                is ApiResult.Failure -> _state.update { it.copy(memory = LoadState.Failed(result.displayMessage())) }
+            }
+        }
+    }
+
+    /** 人格只读投影（GET /persona）；宠物名称/设定只来自宿主。 */
+    fun loadPersona() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "persona", "人格")
+        if (gate != null) {
+            _state.update { it.copy(persona = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(persona = LoadState.Loading) }
+        personaJob?.cancel()
+        personaJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchPersona()
+            }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(persona = LoadState.Ready(result.value)) }
+                is ApiResult.Failure -> _state.update { it.copy(persona = LoadState.Failed(result.displayMessage())) }
+            }
+        }
+    }
+
+    /** 情绪只读投影（GET /emotion）；情绪不在 App 侧推算/伪造。 */
+    fun loadEmotion() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "emotion", "情绪")
+        if (gate != null) {
+            _state.update { it.copy(emotion = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(emotion = LoadState.Loading) }
+        emotionJob?.cancel()
+        emotionJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                HostApi(connection.hostUrl, currentToken).fetchEmotion()
+            }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(emotion = LoadState.Ready(result.value)) }
+                is ApiResult.Failure -> _state.update { it.copy(emotion = LoadState.Failed(result.displayMessage())) }
+            }
+        }
+    }
+
+    /** 宠物页刷新：重取人格与情绪（只读投影）。 */
+    fun refreshPetData() {
+        loadPersona()
+        loadEmotion()
+    }
+
+    /** 保存宠物本机名称（仅 UI 偏好，不写宿主；宿主名称以 persona 投影为准）。 */
+    fun setPetName(value: String) {
+        petPrefs.setName(value)
+        _state.update { it.copy(pet = it.pet.copy(name = petPrefs.name())) }
+    }
+
+    /** 切换本机皮肤；不可选素材（大肥鱼皮肤待确认打包方式）一律拒绝，不伪造已安装。 */
+    fun setPetSkin(id: String) {
+        val skin = PetSkinCatalog.byIdOrNull(id) ?: return
+        if (!skin.selectable) return
+        petPrefs.setSkinId(skin.id)
+        _state.update { it.copy(pet = it.pet.copy(skinId = skin.id)) }
+    }
+
     private fun ensureTabLoaded() {
         val snapshot = _state.value
         if (snapshot.connection !is Connection.Connected) return
@@ -1133,6 +1262,12 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.approvals is LoadState.Idle) loadApprovals()
             }
             1 -> if (snapshot.tasks is LoadState.Idle) loadTasks()
+            // 「我的」上有宠物小屋卡片 / 记忆摘要，进入时懒加载只读投影（各请求一次）。
+            2 -> {
+                if (snapshot.persona is LoadState.Idle) loadPersona()
+                if (snapshot.emotion is LoadState.Idle) loadEmotion()
+                if (snapshot.memory is LoadState.Idle) loadMemory()
+            }
         }
     }
 
@@ -1169,6 +1304,9 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
 
         connectJob?.cancel()
+        memoryJob?.cancel()
+        personaJob?.cancel()
+        emotionJob?.cancel()
         _state.update { it.copy(connection = Connection.Connecting, formError = null) }
         connectJob = viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
@@ -1227,6 +1365,9 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             chat = ChatUi(),
                             nav = NavState(route = preservedCoreRoute(it.nav)),
                             events = EventFeed(),
+                            memory = LoadState.Idle,
+                            persona = LoadState.Idle,
+                            emotion = LoadState.Idle,
                             hosts = store.hosts()
                         )
                     }

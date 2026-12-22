@@ -178,6 +178,12 @@ export function createAdapterHandler(options = {}) {
         typeof services.approvalProvider.decide === 'function'
             ? services.approvalProvider
             : null;
+    // 只读投影提供方：约定只需有 get()；类型不符视为未注入。
+    const pickReadonlyProvider = (provider) =>
+        provider && typeof provider.get === 'function' ? provider : null;
+    const memoryProvider = pickReadonlyProvider(services.memoryProvider);
+    const personaProvider = pickReadonlyProvider(services.personaProvider);
+    const emotionProvider = pickReadonlyProvider(services.emotionProvider);
 
     const supported = new Set();
     const writable = new Set();
@@ -198,6 +204,17 @@ export function createAdapterHandler(options = {}) {
         writable.add('approvals');
     } else {
         unavailableReasons.set('approvals', 'NO_PROVIDER');
+    }
+    for (const [key, provider] of [
+        ['memory', memoryProvider],
+        ['persona', personaProvider],
+        ['emotion', emotionProvider]
+    ]) {
+        if (provider) {
+            supported.add(key);
+        } else {
+            unavailableReasons.set(key, 'NO_PROVIDER');
+        }
     }
     const getDependencies =
         typeof options.getDependencies === 'function'
@@ -943,6 +960,137 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, payload);
     };
 
+    // ---------- 只读投影：记忆 / 人格 / 情绪（GET /memory /persona /emotion） ----------
+    const nonEmptyString = (value) =>
+        typeof value === 'string' && value.trim() !== '' ? value : undefined;
+
+    const firstNonEmptyString = (...values) => {
+        for (const value of values) {
+            const found = nonEmptyString(value);
+            if (found !== undefined) return found;
+        }
+        return undefined;
+    };
+
+    const uniqueStrings = (values) => {
+        const out = [];
+        for (const value of values) {
+            const found = nonEmptyString(value);
+            if (found !== undefined && !out.includes(found)) out.push(found);
+        }
+        return out;
+    };
+
+    const isPlainObject = (value) =>
+        Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+    const normalizeMemoryItem = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const text = firstNonEmptyString(raw.text, raw.content, raw.summary, raw.title);
+        if (text === undefined) return null;
+        const item = { text };
+        const id = nonEmptyString(raw.id);
+        if (id !== undefined) item.id = id;
+        const kind = firstNonEmptyString(raw.kind, raw.type);
+        if (kind !== undefined) item.kind = kind;
+        const at = iso(raw.at) ?? iso(raw.createdAt) ?? iso(raw.updatedAt);
+        if (at !== undefined) item.at = at;
+        if (Array.isArray(raw.tags)) {
+            const tags = uniqueStrings(raw.tags);
+            if (tags.length > 0) item.tags = tags;
+        }
+        const scope = nonEmptyString(raw.scope);
+        if (scope !== undefined) item.scope = scope;
+        return item;
+    };
+
+    const normalizeMemory = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const hasSummary = typeof raw.summary === 'string';
+        const hasItems = Array.isArray(raw.items);
+        if (!hasSummary && !hasItems) return null;
+        const memory = { summary: hasSummary ? raw.summary : '' };
+        if (hasItems) {
+            memory.items = raw.items.map(normalizeMemoryItem).filter(Boolean);
+        }
+        return memory;
+    };
+
+    const normalizePersona = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const persona = {};
+        const name = firstNonEmptyString(raw.name, raw.displayName, raw.title);
+        if (name !== undefined) persona.name = name;
+        const summary = firstNonEmptyString(raw.summary, raw.description, raw.persona);
+        if (summary !== undefined) persona.summary = summary;
+        if (Array.isArray(raw.traits)) persona.traits = uniqueStrings(raw.traits);
+        return persona;
+    };
+
+    const normalizeEmotion = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const mood = firstNonEmptyString(raw.mood, raw.emotion, raw.state);
+        if (mood === undefined) return null;
+        const emotion = { mood };
+        if (typeof raw.intensity === 'number' && Number.isFinite(raw.intensity)) {
+            emotion.intensity = raw.intensity;
+        }
+        const updatedAt = iso(raw.updatedAt) ?? iso(raw.at);
+        if (updatedAt !== undefined) emotion.updatedAt = updatedAt;
+        const reason = nonEmptyString(raw.reason);
+        if (reason !== undefined) emotion.reason = reason;
+        return emotion;
+    };
+
+    const readonlyRoutes = [
+        {
+            path: '/memory',
+            key: 'memory',
+            label: '记忆',
+            provider: memoryProvider,
+            normalize: normalizeMemory
+        },
+        {
+            path: '/persona',
+            key: 'persona',
+            label: '人格',
+            provider: personaProvider,
+            normalize: normalizePersona
+        },
+        {
+            path: '/emotion',
+            key: 'emotion',
+            label: '情绪',
+            provider: emotionProvider,
+            normalize: normalizeEmotion
+        }
+    ];
+
+    const handleReadonlyProjection = async (res, route) => {
+        if (!route.provider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', `宿主没有${route.label}提供方`, {
+                reason: 'NO_PROVIDER'
+            });
+        }
+        let raw;
+        try {
+            raw = await route.provider.get();
+        } catch (error) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', `读取${route.label}失败`, {
+                reason: error?.code || 'UPSTREAM_ERROR'
+            });
+        }
+        const normalized = route.normalize(raw);
+        if (!normalized) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', `${route.label}提供方返回的数据不合法`);
+        }
+        return send(
+            res,
+            200,
+            envelope(normalized, availability('ready', [], `${route.key}Provider`))
+        );
+    };
+
     return async function adapterHandler(req, res) {
         const rawTrace = req.headers['x-trace-id'];
         const traceId =
@@ -1086,6 +1234,12 @@ export function createAdapterHandler(options = {}) {
                     return sendError(res, 400, 'VALIDATION_FAILED', 'approvalId 编码非法');
                 }
                 return handleApprovalDecision(req, res, scope, approvalId);
+            }
+
+            // 4c) 只读投影：记忆 / 人格 / 情绪（v0.11）
+            if (method === 'GET') {
+                const readonlyRoute = readonlyRoutes.find((route) => route.path === path);
+                if (readonlyRoute) return handleReadonlyProjection(res, readonlyRoute);
             }
 
             // 5) 已知但未实现的契约端点：鉴权作用域 → 503 + 原因码

@@ -496,3 +496,91 @@ test('假宿主：默认无审批 provider 保持 503，注入后才启用队列
     await host2.close();
   }
 });
+
+test('假宿主：默认无只读 provider，/memory /persona /emotion 返回 503 NO_PROVIDER 且 meta unavailable', async () => {
+  const meta = await api('GET', '/meta');
+  assert.equal(validateEnvelope(spec, 'meta', meta.json).ok, true);
+  assert.equal(validateCapabilityTable(spec, meta.json.data.capabilities).ok, true);
+  for(const key of ['memory', 'persona', 'emotion']){
+    assert.equal(meta.json.data.capabilities[key].status, 'unavailable', key + ' 应 unavailable');
+    assert.equal(meta.json.data.capabilities[key].writable, false);
+    assert.deepEqual(meta.json.data.capabilities[key].reasons, ['NO_PROVIDER']);
+  }
+  for(const path of ['/memory', '/persona', '/emotion']){
+    const res = await api('GET', path);
+    assert.equal(res.status, 503, path + ' 应 503');
+    assert.equal(res.json.error.code, 'CAPABILITY_UNAVAILABLE');
+    assert.equal(res.json.error.details.reason, 'NO_PROVIDER');
+    assert.equal('data' in res.json, false);
+    assert.equal(validateErrorEnvelope(spec, 503, res.json).ok, true);
+  }
+});
+
+test('假宿主：注入 memory/persona/emotion 后三端点 200 且响应通过外壳校验，meta ready', async () => {
+  const memory = {
+    get: async () => ({
+      summary: '演示记忆',
+      secret: 'internal',
+      items: [
+        { id: 'm1', text: '第一条', kind: 'project', scope: 'global', at: '2026-12-21T00:00:00.000Z', tags: ['a', 'a', ''] },
+        { content: '第二条', scope: 'pet:demo', tags: ['pet', 'interaction'] },
+        { id: 'bad' }
+      ]
+    })
+  };
+  const persona = {
+    get: async () => ({ name: '小蓝', displayName: '蓝鱼', summary: '小蓝鱼', traits: ['好奇', '好奇', '温和'], extra: 1 })
+  };
+  const emotion = {
+    get: async () => ({ mood: 'calm', intensity: 0.6, updatedAt: '2026-12-21T00:00:00.000Z', reason: '演示数据', extra: 1 })
+  };
+  const host2 = await startMockHost({ memory, persona, emotion });
+  const call = (method, path) =>
+    fetch(host2.baseUrl + path, {
+      method,
+      headers: {
+        authorization: 'Bearer ' + host2.readToken,
+        'x-contract-version': '1.0'
+      }
+    });
+  try {
+    const metaRes = await call('GET', '/meta');
+    const meta = await metaRes.json();
+    for(const key of ['memory', 'persona', 'emotion']){
+      assert.equal(meta.data.capabilities[key].status, 'ready');
+      assert.equal(meta.data.capabilities[key].writable, false);
+      assert.deepEqual(meta.data.capabilities[key].reasons, []);
+    }
+    assert.equal(validateEnvelope(spec, 'meta', meta).ok, true);
+
+    const memoryRes = await call('GET', '/memory');
+    assert.equal(memoryRes.status, 200);
+    const memoryJson = await memoryRes.json();
+    assert.equal(validateEnvelope(spec, 'memory', memoryJson).ok, true);
+    assert.equal(memoryJson.data.summary, '演示记忆');
+    assert.deepEqual(memoryJson.data.items, [
+      { text: '第一条', id: 'm1', kind: 'project', at: '2026-12-21T00:00:00.000Z', tags: ['a'], scope: 'global' },
+      { text: '第二条', tags: ['pet', 'interaction'], scope: 'pet:demo' }
+    ]);
+    assert.equal(JSON.stringify(memoryJson).includes('internal'), false);
+
+    const personaRes = await call('GET', '/persona');
+    assert.equal(personaRes.status, 200);
+    const personaJson = await personaRes.json();
+    assert.equal(validateEnvelope(spec, 'persona', personaJson).ok, true);
+    assert.deepEqual(personaJson.data, { name: '小蓝', summary: '小蓝鱼', traits: ['好奇', '温和'] });
+
+    const emotionRes = await call('GET', '/emotion');
+    assert.equal(emotionRes.status, 200);
+    const emotionJson = await emotionRes.json();
+    assert.equal(validateEnvelope(spec, 'emotion', emotionJson).ok, true);
+    assert.deepEqual(emotionJson.data, {
+      mood: 'calm',
+      intensity: 0.6,
+      updatedAt: '2026-12-21T00:00:00.000Z',
+      reason: '演示数据'
+    });
+  } finally {
+    await host2.close();
+  }
+});

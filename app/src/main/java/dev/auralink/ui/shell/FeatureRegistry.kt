@@ -23,7 +23,9 @@ sealed interface FeatureEntry {
     data class SidebarNav(
         val slot: SidebarSlot,
         val label: String,
-        override val order: Int = 100
+        override val order: Int = 100,
+        /** 模块内子路径（如 pet 的 house/expression/settings）；空串表示模块默认页。 */
+        val subPath: String = ""
     ) : FeatureEntry
 
     data class WorkbenchCard(
@@ -41,7 +43,9 @@ sealed interface FeatureEntry {
 
 data class FeatureRoute(
     val basePath: String = "/ext",
-    val hasDetailRoutes: Boolean = false
+    val hasDetailRoutes: Boolean = false,
+    /** 模块默认子路径（如 pet → house）；空时由页面自行决定默认页。 */
+    val defaultSubPath: String? = null
 )
 
 data class FeatureModule(
@@ -53,7 +57,9 @@ data class FeatureModule(
     val requiredCapabilities: List<String> = emptyList(),
     val requiresWriteScope: Boolean = false,
     val entries: List<FeatureEntry> = emptyList(),
-    val route: FeatureRoute = FeatureRoute()
+    val route: FeatureRoute = FeatureRoute(),
+    /** 扩展子路由标题（如 house → 宠物小屋）；未登记时回退模块标题。 */
+    val pageTitles: Map<String, String> = emptyMap()
 )
 
 sealed interface Availability {

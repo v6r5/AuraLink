@@ -1040,3 +1040,230 @@ test('v0.9 X-Trace-Id：合法沿用并回传，非法/缺失重新生成，请�
         await server.close();
     }
 });
+
+test('只读投影：未注入三 provider 时能力 unavailable + NO_PROVIDER，三端点 503', async () => {
+    const server = await startServer(handler);
+    try {
+        const meta = await (await fetch(`${server.base}/meta`, { headers: auth() })).json();
+        for (const key of ['memory', 'persona', 'emotion']) {
+            assert.equal(meta.data.capabilities[key].status, 'unavailable', `${key} 应为 unavailable`);
+            assert.equal(meta.data.capabilities[key].writable, false);
+            assert.deepEqual(meta.data.capabilities[key].reasons, ['NO_PROVIDER']);
+        }
+        for (const path of ['/memory', '/persona', '/emotion']) {
+            const res = await fetch(`${server.base}${path}`, { headers: auth() });
+            assert.equal(res.status, 503, `${path} 应 503`);
+            const body = await res.json();
+            assert.equal(body.error.code, 'CAPABILITY_UNAVAILABLE');
+            assert.equal(body.error.details.reason, 'NO_PROVIDER');
+            assert.equal('data' in body, false);
+        }
+    } finally {
+        await server.close();
+    }
+});
+
+test('只读投影：注入 provider 后 meta ready（不可写），三端点返回归一化投影', async () => {
+    const memoryProvider = {
+        get: async () => ({
+            summary: '测试记忆',
+            secret: 'internal-only',
+            items: [
+                {
+                    id: 'm1',
+                    text: '第一条记忆',
+                    kind: 'note',
+                    at: '2026-12-21T00:00:00.000Z',
+                    tags: ['a', 'a', '', 'b'],
+                    scope: 'global',
+                    internal: 'x'
+                },
+                {
+                    content: '第二条记忆',
+                    type: 'project',
+                    createdAt: Date.UTC(2026, 11, 21, 0, 0, 0),
+                    tags: ['t']
+                },
+                { id: 'bad-1' },
+                { title: '仅有标题', updatedAt: '2026-12-21T01:00:00.000Z' }
+            ]
+        })
+    };
+    const personaProvider = {
+        get: async () => ({
+            name: '小蓝',
+            displayName: '蓝鱼',
+            summary: '住在手机里的小蓝鱼',
+            description: '不应被使用',
+            traits: ['好奇', '好奇', '', '温和', 3],
+            internal: 'secret'
+        })
+    };
+    const emotionProvider = {
+        get: async () => ({
+            mood: 'calm',
+            emotion: 'happy',
+            state: 'ignored',
+            intensity: 0.6,
+            updatedAt: '2026-12-21T00:00:00.000Z',
+            reason: '演示数据',
+            internal: 'secret'
+        })
+    };
+    const wired = createAdapterHandler({
+        hostId: 'host-readonly',
+        tokens: [{ token: READ_TOKEN, scope: 'read' }],
+        services: { memoryProvider, personaProvider, emotionProvider }
+    });
+    const server = await startServer(wired);
+    try {
+        const meta = await (await fetch(`${server.base}/meta`, { headers: auth() })).json();
+        for (const key of ['memory', 'persona', 'emotion']) {
+            assert.equal(meta.data.capabilities[key].status, 'ready');
+            assert.equal(meta.data.capabilities[key].writable, false);
+            assert.deepEqual(meta.data.capabilities[key].reasons, []);
+        }
+
+        const memoryRes = await fetch(`${server.base}/memory`, { headers: auth() });
+        assert.equal(memoryRes.status, 200);
+        const memory = await memoryRes.json();
+        assert.equal(memory.availability.status, 'ready');
+        assert.equal(memory.availability.source, 'memoryProvider');
+        assert.equal(memory.data.summary, '测试记忆');
+        assert.deepEqual(memory.data.items, [
+            {
+                text: '第一条记忆',
+                id: 'm1',
+                kind: 'note',
+                at: '2026-12-21T00:00:00.000Z',
+                tags: ['a', 'b'],
+                scope: 'global'
+            },
+            {
+                text: '第二条记忆',
+                kind: 'project',
+                at: '2026-12-21T00:00:00.000Z',
+                tags: ['t']
+            },
+            { text: '仅有标题', at: '2026-12-21T01:00:00.000Z' }
+        ]);
+        assert.equal(JSON.stringify(memory).includes('internal'), false);
+
+        const persona = await (await fetch(`${server.base}/persona`, { headers: auth() })).json();
+        assert.equal(persona.availability.source, 'personaProvider');
+        assert.deepEqual(persona.data, {
+            name: '小蓝',
+            summary: '住在手机里的小蓝鱼',
+            traits: ['好奇', '温和']
+        });
+
+        const emotion = await (await fetch(`${server.base}/emotion`, { headers: auth() })).json();
+        assert.equal(emotion.availability.source, 'emotionProvider');
+        assert.deepEqual(emotion.data, {
+            mood: 'calm',
+            intensity: 0.6,
+            updatedAt: '2026-12-21T00:00:00.000Z',
+            reason: '演示数据'
+        });
+    } finally {
+        await server.close();
+    }
+});
+
+test('只读投影：provider 抛错或返回非法数据 → 502 UPSTREAM_UNAVAILABLE', async () => {
+    let memoryGet = async () => {
+        throw new Error('memory down');
+    };
+    let personaGet = async () => [1, 2, 3];
+    let emotionGet = async () => ({ intensity: 0.6 });
+    const services = {
+        memoryProvider: { get: () => memoryGet() },
+        personaProvider: { get: () => personaGet() },
+        emotionProvider: { get: () => emotionGet() }
+    };
+    const wired = createAdapterHandler({
+        hostId: 'host-readonly-bad',
+        tokens: [{ token: READ_TOKEN, scope: 'read' }],
+        services
+    });
+    const server = await startServer(wired);
+    try {
+        const check502 = async (path) => {
+            const res = await fetch(`${server.base}${path}`, { headers: auth() });
+            assert.equal(res.status, 502, `${path} 应 502`);
+            const body = await res.json();
+            assert.equal(body.error.code, 'UPSTREAM_UNAVAILABLE');
+            assert.equal('data' in body, false);
+        };
+
+        await check502('/memory');
+        await check502('/persona');
+        await check502('/emotion');
+
+        memoryGet = async () => null;
+        personaGet = async () => ({});
+        await check502('/memory');
+        emotionGet = async () => ({ mood: '', intensity: 1 });
+        await check502('/emotion');
+    } finally {
+        await server.close();
+    }
+});
+
+test('只读投影：插件 apply 从 ctx.get 取到三 provider 时接线', async () => {
+    const routes = [];
+    const memoryProvider = {
+        get: async () => ({
+            summary: '插件记忆',
+            items: [{ text: '来自插件的记忆', scope: 'global' }]
+        })
+    };
+    const personaProvider = {
+        get: async () => ({ name: '小蓝', traits: ['好奇'] })
+    };
+    const emotionProvider = {
+        get: async () => ({ mood: 'calm', intensity: 0.6 })
+    };
+    const providers = { memoryProvider, personaProvider, emotionProvider };
+    const ctxWithProviders = {
+        effect(fn) {
+            return fn();
+        },
+        webServer: {
+            register(route) {
+                routes.push(route);
+                return () => {};
+            }
+        },
+        get(name) {
+            return providers[name];
+        }
+    };
+    apply(ctxWithProviders, {
+        hostId: 'host-wired-readonly',
+        tokens: [{ token: READ_TOKEN, scope: 'read' }]
+    });
+    const server = await startServer(routes[0].handler);
+    try {
+        const meta = await (await fetch(`${server.base}/meta`, { headers: auth() })).json();
+        for (const key of ['memory', 'persona', 'emotion']) {
+            assert.equal(meta.data.capabilities[key].status, 'ready');
+            assert.equal(meta.data.capabilities[key].writable, false);
+        }
+
+        const memory = await (await fetch(`${server.base}/memory`, { headers: auth() })).json();
+        assert.equal(memory.data.summary, '插件记忆');
+        assert.equal(memory.data.items.length, 1);
+        assert.equal(memory.data.items[0].text, '来自插件的记忆');
+
+        const persona = await (await fetch(`${server.base}/persona`, { headers: auth() })).json();
+        assert.equal(persona.data.name, '小蓝');
+        assert.deepEqual(persona.data.traits, ['好奇']);
+
+        const emotion = await (await fetch(`${server.base}/emotion`, { headers: auth() })).json();
+        assert.equal(emotion.data.mood, 'calm');
+        assert.equal(emotion.data.intensity, 0.6);
+    } finally {
+        await server.close();
+    }
+});
