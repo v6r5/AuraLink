@@ -78,6 +78,8 @@ import dev.auralink.data.SecurityItem
 import dev.auralink.data.FeaturePreset
 import dev.auralink.data.FeatureCatalog
 import dev.auralink.data.FeatureItem
+import dev.auralink.data.FileListPage
+import dev.auralink.data.FileContent
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -196,7 +198,9 @@ fun HomeScreen(
     onRefreshBackups: () -> Unit = {},
     onRefreshSecurity: () -> Unit = {},
     onSetFeaturePreset: (FeaturePreset) -> Unit = {},
-    onToggleFeature: (String, Boolean) -> Unit = { _, _ -> }
+    onToggleFeature: (String, Boolean) -> Unit = { _, _ -> },
+    onLoadFiles: (String, String) -> Unit = { _, _ -> },
+    onLoadFileContent: (String, String) -> Unit = { _, _ -> }
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -357,7 +361,9 @@ fun HomeScreen(
                 onRefreshBackups = onRefreshBackups,
                 onRefreshSecurity = onRefreshSecurity,
                 onSetFeaturePreset = onSetFeaturePreset,
-                onToggleFeature = onToggleFeature
+                onToggleFeature = onToggleFeature,
+                onLoadFiles = onLoadFiles,
+                onLoadFileContent = onLoadFileContent
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -439,7 +445,9 @@ private fun ConnectedContent(
     onRefreshBackups: () -> Unit,
     onRefreshSecurity: () -> Unit,
     onSetFeaturePreset: (FeaturePreset) -> Unit,
-    onToggleFeature: (String, Boolean) -> Unit
+    onToggleFeature: (String, Boolean) -> Unit,
+    onLoadFiles: (String, String) -> Unit,
+    onLoadFileContent: (String, String) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -595,6 +603,10 @@ private fun ConnectedContent(
                     featureCustom = state.featureCustom,
                     onSetFeaturePreset = onSetFeaturePreset,
                     onToggleFeature = onToggleFeature,
+                    filesView = state.filesView,
+                    fileContent = state.fileContent,
+                    onLoadFiles = onLoadFiles,
+                    onLoadFileContent = onLoadFileContent,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1696,6 +1708,10 @@ private fun MineTab(
     featureCustom: Set<String>,
     onSetFeaturePreset: (FeaturePreset) -> Unit,
     onToggleFeature: (String, Boolean) -> Unit,
+    filesView: LoadState<FileListPage>,
+    fileContent: LoadState<FileContent?>,
+    onLoadFiles: (String, String) -> Unit,
+    onLoadFileContent: (String, String) -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     diagnosticsExportMessage: String?,
@@ -1820,6 +1836,54 @@ private fun MineTab(
             ReadOnlyRows("备份", backupsView, onRefreshBackups, label = { b ->
                 (b.createdAt ?: b.id) + (b.size?.let { " · " + it + "B" } ?: "") + (b.status?.let { " · " + it } ?: "")
             })
+        }
+
+        SectionCard("文件（只读）") {
+            var curRoot by remember { mutableStateOf(connection.meta.filesRoots.firstOrNull() ?: "") }
+            var contentOpen by remember { mutableStateOf(false) }
+            if (connection.meta.filesRoots.isEmpty()) {
+                Text("宿主未声明允许根（meta.files.roots 为空），文件浏览置灰", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    connection.meta.filesRoots.forEach { root ->
+                        OutlinedButton(onClick = { curRoot = root; onLoadFiles(root, "") }) { Text(if (curRoot == root) "• " + root else root) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                when (val v = filesView) {
+                    LoadState.Idle -> Text("选择根后加载", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    is LoadState.Failed -> { Text(v.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error); TextButton(onClick = { if (curRoot.isNotBlank()) onLoadFiles(curRoot, "") }) { Text("重试") } }
+                    is LoadState.Ready -> {
+                        if (v.value.entries.isEmpty()) Text("空目录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else v.value.entries.forEach { e ->
+                            TextButton(onClick = { onLoadFileContent(curRoot, e.path ?: e.name); contentOpen = true }) {
+                                Text("· " + e.name + (e.type?.let { " · " + it } ?: ""))
+                            }
+                        }
+                    }
+                }
+                if (contentOpen) {
+                    AlertDialog(
+                        onDismissRequest = { contentOpen = false },
+                        confirmButton = { TextButton(onClick = { contentOpen = false }) { Text("关闭") } },
+                        title = { Text("文件内容") },
+                        text = {
+                            when (val c = fileContent) {
+                                LoadState.Idle, LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                is LoadState.Failed -> Text(c.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                is LoadState.Ready -> {
+                                    val fc = c.value
+                                    if (fc == null) Text("未找到", style = MaterialTheme.typography.bodySmall) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(fc.content.ifBlank { "（空文件）" }, style = MaterialTheme.typography.bodySmall)
+                                        if (fc.truncated == true) Text("（内容已截断，仅显示部分）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+            }
         }
 
         if ("plugins" in featVisible) SectionCard("插件（只读）") {

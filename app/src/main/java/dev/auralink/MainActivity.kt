@@ -152,7 +152,9 @@ class MainActivity : ComponentActivity() {
                             onRefreshBackups = viewModel::loadBackups,
                             onRefreshSecurity = viewModel::loadSecurity,
                             onSetFeaturePreset = viewModel::setFeaturePreset,
-                            onToggleFeature = viewModel::toggleFeature
+                            onToggleFeature = viewModel::toggleFeature,
+                            onLoadFiles = viewModel::loadFiles,
+                            onLoadFileContent = viewModel::loadFileContent
                             )
                         }
                     }
