@@ -190,6 +190,42 @@ data class Emotion(
     val availability: Availability
 )
 
+// ---------- v0.11.2 线路 / 模型 / 用量只读投影 ----------
+
+/** API 线路投影（只含元数据，绝不含密钥）。 */
+data class ProviderInfo(
+    val name: String,
+    val status: String? = null,
+    val kind: String? = null,
+    val detail: String? = null
+)
+
+data class ModelInfo(
+    val id: String,
+    val name: String? = null,
+    val available: Boolean? = null,
+    val free: Boolean? = null,
+    val reasoningLevels: List<String> = emptyList(),
+    val risk: String? = null
+)
+
+data class ModelSelection(
+    val scope: String? = null,
+    val modelId: String? = null,
+    val reasoningLevel: String? = null,
+    val version: Int? = null
+)
+
+/** 用量投影；宿主未给到的字段保持 null（不填 0，不伪造）。 */
+data class UsageInfo(
+    val source: String? = null,
+    val period: String? = null,
+    val used: Double? = null,
+    val quota: Double? = null,
+    val unit: String? = null,
+    val updatedAt: String? = null
+)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -324,6 +360,24 @@ class HostApi(
         get("$baseUrl$ADAPTER_PREFIX/emotion") { data, availability ->
             parseEmotion(data, availability)
         }
+
+    /** v0.11.2 线路只读投影（能力 providers 非 ready 时调用方不应发请求）。 */
+    fun fetchProviders(): ApiResult<List<ProviderInfo>> =
+        get("$baseUrl$ADAPTER_PREFIX/providers") { data, _ -> parseProviders(data) }
+
+    /** v0.11.2 模型目录（能力 models）。 */
+    fun fetchModels(): ApiResult<List<ModelInfo>> =
+        get("$baseUrl$ADAPTER_PREFIX/models") { data, _ -> parseModels(data) }
+
+    /** v0.11.2 当前模型选择（能力 model-selection；scope 必填）。 */
+    fun fetchModelSelection(scope: String): ApiResult<ModelSelection> =
+        get("$baseUrl$ADAPTER_PREFIX/model-selection?scope=" + encodeQuery(scope)) { data, _ ->
+            parseModelSelection(data)
+        }
+
+    /** v0.11.2 用量与额度（能力 usage）。 */
+    fun fetchUsage(): ApiResult<UsageInfo> =
+        get("$baseUrl$ADAPTER_PREFIX/usage") { data, _ -> parseUsage(data) }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
     fun fetchEvents(cursor: String? = null, limit: Int? = null): ApiResult<EventPage> {
@@ -811,6 +865,60 @@ internal fun parseEmotion(data: JSONObject, availability: Availability): Emotion
         updatedAt = data.firstString("updatedAt", "at").takeIf { it.isNotBlank() },
         reason = data.optString("reason", "").takeIf { it.isNotBlank() },
         availability = availability
+    )
+}
+
+// ---------- v0.11.2 解析（缺必填即失败，不伪造） ----------
+
+internal fun parseProviders(data: JSONObject): List<ProviderInfo> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val name = obj.optString("name", "").trim()
+        if (name.isEmpty()) return@mapNotNull null
+        ProviderInfo(
+            name = name,
+            status = obj.optString("status", "").takeIf { it.isNotBlank() },
+            kind = obj.optString("kind", "").takeIf { it.isNotBlank() },
+            detail = obj.optString("detail", "").takeIf { it.isNotBlank() }
+        )
+    }
+}
+
+internal fun parseModels(data: JSONObject): List<ModelInfo> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        // 契约 Model 的标识只有 id/modelId；不用 name 顶替，否则无 id 的脏数据会被误当成模型。
+        val id = obj.firstString("id", "modelId")
+        if (id.isBlank()) return@mapNotNull null
+        ModelInfo(
+            id = id,
+            name = obj.optString("name", "").takeIf { it.isNotBlank() },
+            available = if (obj.has("available") && !obj.isNull("available")) obj.optBoolean("available") else null,
+            free = if (obj.has("free") && !obj.isNull("free")) obj.optBoolean("free") else null,
+            reasoningLevels = obj.optJSONArray("reasoningLevels").stringList(),
+            risk = obj.optString("risk", "").takeIf { it.isNotBlank() }
+        )
+    }
+}
+
+internal fun parseModelSelection(data: JSONObject): ModelSelection = ModelSelection(
+    scope = data.optString("scope", "").takeIf { it.isNotBlank() },
+    modelId = data.optString("modelId", "").takeIf { it.isNotBlank() },
+    reasoningLevel = data.optString("reasoningLevel", "").takeIf { it.isNotBlank() },
+    version = if (data.has("version") && !data.isNull("version")) data.optInt("version") else null
+)
+
+/** 用量：宿主没给的字段留 null；一个字段都没有视为解析失败。 */
+internal fun parseUsage(data: JSONObject): UsageInfo {
+    fun num(key: String): Double? =
+        if (data.has(key) && !data.isNull(key)) (data.opt(key) as? Number)?.toDouble() else null
+    return UsageInfo(
+        source = data.optString("source", "").takeIf { it.isNotBlank() },
+        period = data.optString("period", "").takeIf { it.isNotBlank() },
+        used = num("used"),
+        quota = num("quota"),
+        unit = data.optString("unit", "").takeIf { it.isNotBlank() },
+        updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
     )
 }
 

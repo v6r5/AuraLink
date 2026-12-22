@@ -448,6 +448,7 @@ private fun ConnectedContent(
                     connection = connection,
                     hosts = state.hosts,
                     lines = state.lines,
+                    modelsView = state.modelsView,
                     frontMode = state.frontMode,
                     outboxPending = state.outboxPending,
                     onFlushOutbox = onFlushOutbox,
@@ -1467,6 +1468,7 @@ private fun MineTab(
     connection: Connection.Connected,
     hosts: List<HostProfile>,
     lines: List<HostLine>,
+    modelsView: LoadState<ModelsOverview>,
     frontMode: FrontMode,
     outboxPending: Int,
     onFlushOutbox: () -> Unit,
@@ -1556,6 +1558,63 @@ private fun MineTab(
                 hosts.forEach { host ->
                     val isCurrent = host.baseUrl == connection.hostUrl
                     HostRow(host = host, isCurrent = isCurrent, onSwitch = { onSwitchHost(host.id) })
+                }
+            }
+        }
+
+        SectionCard("模型与用量") {
+            when (val view = modelsView) {
+                LoadState.Idle -> Text(
+                    text = "进入「我的」时自动加载；能力未就绪会显示原因。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LoadState.Loading -> Text(
+                    text = "加载中…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                is LoadState.Failed -> Text(
+                    text = "不可用：${view.message}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+
+                is LoadState.Ready -> {
+                    val value = view.value
+                    Text(
+                        text = "线路 ${value.providers.size} 条 · 模型 ${value.models.size} 个" +
+                            value.models.count { it.free == true }.let { if (it > 0) "（免费 $it）" else "" },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    value.providers.take(5).forEach { provider ->
+                        Text(
+                            text = "· ${provider.name}" + (provider.status?.let { "（$it）" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    value.models.take(5).forEach { model ->
+                        Text(
+                            text = "模型 " + model.id + (model.name?.let { " · $it" } ?: "") +
+                                (if (model.free == true) " · 免费" else ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    val usage = value.usage
+                    if (usage != null) {
+                        Text(
+                            text = "用量 " + (usage.used?.toString() ?: "未提供") +
+                                (usage.quota?.let { " / $it" } ?: "") +
+                                (usage.unit?.let { " $it" } ?: "") +
+                                (usage.period?.let { " · $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

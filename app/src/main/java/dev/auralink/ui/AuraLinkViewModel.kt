@@ -28,6 +28,9 @@ import dev.auralink.data.UiPrefs
 import dev.auralink.data.InboxPage
 import dev.auralink.data.Emotion
 import dev.auralink.data.MemoryPage
+import dev.auralink.data.ModelInfo
+import dev.auralink.data.ProviderInfo
+import dev.auralink.data.UsageInfo
 import dev.auralink.data.Persona
 import dev.auralink.data.PetPrefs
 import dev.auralink.data.PetSkinCatalog
@@ -127,6 +130,8 @@ data class UiState(
     val memory: LoadState<MemoryPage> = LoadState.Idle,
     val persona: LoadState<Persona> = LoadState.Idle,
     val emotion: LoadState<Emotion> = LoadState.Idle,
+    /** v0.11.2 模型与用量只读投影。 */
+    val modelsView: LoadState<ModelsOverview> = LoadState.Idle,
     /** 宠物本机外观偏好；真实人格/情绪只来自宿主 persona/emotion 只读投影。 */
     val pet: PetUi = PetUi(),
     /** v0.11.1 多线路候选：当前主机的线路（只来自 host_lines 表）。 */
@@ -149,6 +154,13 @@ data class UiState(
     /** 兼容旧字段：是否在本地审计页。 */
     val auditOpen: Boolean get() = route is Route.Audit
 }
+
+/** v0.11.2 同一主机的模型 / 线路 / 用量只读投影（模型选择需 scope，暂不在本切片）。 */
+data class ModelsOverview(
+    val providers: List<ProviderInfo> = emptyList(),
+    val models: List<ModelInfo> = emptyList(),
+    val usage: UsageInfo? = null
+)
 
 data class ChatUi(
     val text: String = "",
@@ -226,6 +238,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var memoryJob: Job? = null
     private var personaJob: Job? = null
     private var emotionJob: Job? = null
+    private var modelsJob: Job? = null
     private val healthProbe = HealthProbe()
 
     /** 只保存在内存里，不进 UiState（避免被日志/状态快照带出）。 */
@@ -1473,6 +1486,45 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.11.2 模型与用量只读投影：能力未就绪即显示原因，不发请求；任一端点失败则整体失败（不混入半截数据）。 */
+    fun loadModels() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "models", "模型")
+            ?: capabilityFailure(connection, "providers", "线路")
+            ?: capabilityFailure(connection, "usage", "用量")
+        if (gate != null) {
+            _state.update { it.copy(modelsView = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(modelsView = LoadState.Loading) }
+        modelsJob?.cancel()
+        modelsJob = viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                val api = HostApi(connection.hostUrl, currentToken)
+                val providers = api.fetchProviders()
+                val models = api.fetchModels()
+                val usage = api.fetchUsage()
+                when {
+                    providers is ApiResult.Failure -> providers.displayMessage()
+                    models is ApiResult.Failure -> models.displayMessage()
+                    usage is ApiResult.Failure -> usage.displayMessage()
+                    else -> ModelsOverview(
+                        providers = (providers as ApiResult.Success).value,
+                        models = (models as ApiResult.Success).value,
+                        usage = (usage as ApiResult.Success).value
+                    )
+                }
+            }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                it.copy(
+                    modelsView = if (outcome is String) LoadState.Failed(outcome) else LoadState.Ready(outcome as ModelsOverview)
+                )
+            }
+        }
+    }
+
     /** 宠物页刷新：重取人格与情绪（只读投影）。 */
     fun refreshPetData() {
         loadPersona()
@@ -1507,6 +1559,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.persona is LoadState.Idle) loadPersona()
                 if (snapshot.emotion is LoadState.Idle) loadEmotion()
                 if (snapshot.memory is LoadState.Idle) loadMemory()
+                if (snapshot.modelsView is LoadState.Idle) loadModels()
             }
         }
     }
@@ -1643,6 +1696,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             nav = NavState(route = preservedCoreRoute(it.nav)),
                             events = EventFeed(),
                             memory = LoadState.Idle,
+                            modelsView = LoadState.Idle,
                             persona = LoadState.Idle,
                             emotion = LoadState.Idle,
                             hosts = store.hosts(),
