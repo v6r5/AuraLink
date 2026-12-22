@@ -1781,6 +1781,10 @@ private fun MineTab(
 
         SectionCard("通知（只读）") {
             var notifDetail by remember { mutableStateOf<NotificationItem?>(null) }
+            (notificationsView as? LoadState.Ready)?.value?.let { list ->
+                val unread = list.count { it.unread == true }
+                if (list.isNotEmpty()) Text("未读 " + unread + " / 共 " + list.size, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             ReadOnlyRows("通知", notificationsView, onRefreshNotifications, label = { n ->
                 (n.title ?: n.id) + (if (n.unread == true) " •" else "")
             }, onItemClick = { n -> notifDetail = n })
