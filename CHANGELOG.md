@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### v0.15 对话只读（适配层先行，待契约 v1.1 收编）
+- 适配层：`GET /chats` 注入 `chatsProvider` + `normalizeChats`（丢弃无 id，全空 502）；capabilityTable 支持 adapter-first 能力（chats 恒发出，缺 provider→unavailable+NO_PROVIDER）
+- App：`ChatInfo` DTO + `fetchChats` + `parseChats`；「收件箱」顶「对话（只读）」区（四态 + 能力门禁 + 重试）
+- 测试：适配层 47→**50/50**、JVM 167→**169/169**；`assembleDebug` OK
+- 决策：用户 2026-12-23 批准契约 minor v1.1（纯加法）+ IA 保 3 Tab（见 `docs/CONTRACT-MINOR-PROPOSAL-v1.1.md` §5）
+
 ### v0.13 只读扩域（C 类，部分完成）
 - 适配层 readonlyRoutes 扩展：`/agents`、`/projects`、`/maintenance`（provider 注入 + normalize，无 id/空对象判非法 502，能力表联动）
 - App：`AgentInfo`/`ProjectInfo`/`MaintenanceInfo` DTO + `fetchAgents/fetchProjects/fetchMaintenance` + 纯解析；「我的」增「智能体 / 项目（只读）」「服务状态（只读）」卡片（四态 + 能力门禁 maintenance/agents/projects）
