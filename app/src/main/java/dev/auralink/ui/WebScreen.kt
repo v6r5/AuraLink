@@ -2,6 +2,7 @@ package dev.auralink.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.Uri
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -141,6 +142,44 @@ fun WebScreen(
                         settings.allowContentAccess = false
                         settings.setSupportZoom(true)
                         webViewClient = object : WebViewClient() {
+                            /**
+                             * 站内导航白名单（ADR 0005 / D2）：只允许与当前配置的 DSH 地址
+                             * 同源（scheme + host + 有效端口）的 http/https。
+                             *
+                             * 其余一律 return true 丢弃 —— 不交给系统解析、不在外部打开，所以
+                             * `intent://`、`file://`、`content://`、`javascript:`、`market://`
+                             * 与任何第三方 host（含其子域）都进不来。host 精确比较，无通配。
+                             *
+                             * 初始加载由下方 loadUrl(url) 直接使用已过 [dev.auralink.data.HostUrl]
+                             * 规范化的地址，因此首次跳转、点击跳转、重定向（含 30x 与
+                             * location 赋值）都经过这里。站内 SPA 路由走 history API，不触发
+                             * 本回调，故 DSH 自身路由不受影响。
+                             */
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val target = request?.url?.toString() ?: return true
+                                val targetUri = Uri.parse(target)
+                                val baseUri = Uri.parse(url)
+
+                                fun portOf(uri: Uri): Int = when {
+                                    uri.port > 0 -> uri.port
+                                    uri.scheme.equals("https", ignoreCase = true) -> 443
+                                    else -> 80
+                                }
+
+                                val scheme = targetUri.scheme?.lowercase() ?: return true
+                                if (scheme != "http" && scheme != "https") return true
+                                if (scheme != baseUri.scheme?.lowercase()) return true
+
+                                val targetHost = targetUri.host?.lowercase() ?: return true
+                                val baseHost = baseUri.host?.lowercase() ?: return true
+                                if (targetHost != baseHost) return true
+
+                                return portOf(targetUri) != portOf(baseUri)
+                            }
+
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 loading = true
                             }

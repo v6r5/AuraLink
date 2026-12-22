@@ -211,6 +211,15 @@ internal fun LeftSidebarContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (connection.lineId.isNotBlank()) {
+                    Text(
+                        text = "线路：" + connection.lineLabel.ifBlank { kindLabel(connection.lineKind) },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 val statusText = when {
                     connection.offline -> "离线"
                     connection.health.status != "ok" -> "降级（${connection.health.status}）"

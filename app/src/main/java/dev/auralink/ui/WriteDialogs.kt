@@ -12,7 +12,9 @@ fun WriteDialogs(
     write: WriteUi,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** 目标主机 + 当前线路标签（SPEC-v0.11.1 FR-8）：写操作必须让人看清发给谁。 */
+    target: String? = null
 ) {
     val confirm = write.confirm
     if (confirm != null) {
@@ -22,6 +24,7 @@ fun WriteDialogs(
             is WriteConfirm.TaskAction -> {
                 title = "确认任务动作"
                 body = buildString {
+                    if (!target.isNullOrBlank()) append("目标：").append(target).append('\n')
                     append("任务：").append(confirm.taskId).append('\n')
                     append("动作：").append(actionLabel(confirm.action)).append('\n')
                     append("期望版本：").append(confirm.expectedVersion)
@@ -34,6 +37,7 @@ fun WriteDialogs(
             is WriteConfirm.Approval -> {
                 title = "确认审批决定"
                 body = buildString {
+                    if (!target.isNullOrBlank()) append("目标：").append(target).append('\n')
                     append("审批：").append(confirm.approvalId).append('\n')
                     append("决定：").append(if (confirm.decision == "approve") "同意" else "拒绝").append('\n')
                     append("期望版本：").append(confirm.expectedVersion)

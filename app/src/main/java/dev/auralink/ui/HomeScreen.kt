@@ -53,6 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.auralink.data.FrontMode
+import dev.auralink.data.HostLine
+import dev.auralink.data.HostLines
 import dev.auralink.data.HostProfile
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -115,6 +117,8 @@ fun HomeScreen(
     onOpenDispatch: () -> Unit,
     onCloseDispatch: () -> Unit,
     onDispatchGoalChange: (String) -> Unit,
+    onSetDispatchMode: (DispatchMode) -> Unit,
+    onDispatchFieldChange: (String, String) -> Unit,
     onRequestDispatchConfirm: () -> Unit,
     onCancelDispatchConfirm: () -> Unit,
     onConfirmDispatch: () -> Unit,
@@ -143,7 +147,8 @@ fun HomeScreen(
     onPetNameChange: (String) -> Unit = {},
     onPetSkinChange: (String) -> Unit = {},
     onRefreshPet: () -> Unit = {},
-    onRefreshMemory: () -> Unit = {}
+    onRefreshMemory: () -> Unit = {},
+    onDismissLineNotice: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -278,7 +283,8 @@ fun HomeScreen(
                 onDisconnect = onDisconnect,
                 onPetNameChange = onPetNameChange,
                 onPetSkinChange = onPetSkinChange,
-                onRefreshMemory = onRefreshMemory
+                onRefreshMemory = onRefreshMemory,
+                onDismissLineNotice = onDismissLineNotice
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -292,14 +298,18 @@ fun HomeScreen(
         onCancelConfirm = onCancelDispatchConfirm,
         onConfirm = onConfirmDispatch,
         onClose = onCloseDispatch,
-        onDismissReceipt = onDismissDispatchReceipt
+        onDismissReceipt = onDismissDispatchReceipt,
+        target = writeTarget(connection),
+        onSetMode = onSetDispatchMode,
+        onFieldChange = onDispatchFieldChange
     )
 
     WriteDialogs(
         write = state.write,
         onCancel = onCancelWrite,
         onConfirm = onConfirmWrite,
-        onDismiss = onDismissWrite
+        onDismiss = onDismissWrite,
+        target = writeTarget(connection)
     )
 }
 
@@ -330,7 +340,8 @@ private fun ConnectedContent(
     onDisconnect: () -> Unit,
     onPetNameChange: (String) -> Unit,
     onPetSkinChange: (String) -> Unit,
-    onRefreshMemory: () -> Unit
+    onRefreshMemory: () -> Unit,
+    onDismissLineNotice: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -381,6 +392,26 @@ private fun ConnectedContent(
             }
         }
 
+        if (state.lineNotice != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = state.lineNotice,
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(onClick = onDismissLineNotice) { Text("知道了") }
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -416,6 +447,7 @@ private fun ConnectedContent(
                 Route.Me -> MineTab(
                     connection = connection,
                     hosts = state.hosts,
+                    lines = state.lines,
                     frontMode = state.frontMode,
                     outboxPending = state.outboxPending,
                     onFlushOutbox = onFlushOutbox,
@@ -1434,6 +1466,7 @@ private fun TaskBlockCard(title: String, block: TaskBlock) {
 private fun MineTab(
     connection: Connection.Connected,
     hosts: List<HostProfile>,
+    lines: List<HostLine>,
     frontMode: FrontMode,
     outboxPending: Int,
     onFlushOutbox: () -> Unit,
@@ -1477,6 +1510,39 @@ private fun MineTab(
             InfoRow("地址", connection.hostUrl)
             InfoRow("健康", health.status)
             InfoRow("最近检查", formatTime(connection.checkedAt))
+        }
+
+        SectionCard("线路（${lines.size}）") {
+            if (lines.isEmpty()) {
+                Text(
+                    text = "这台主机还没有线路记录；成功连接一次后会自动补上。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                lines.forEach { line ->
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        Text(
+                            text = line.label.ifBlank { kindLabel(line.kind) },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = line.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "优先级 ${line.priority} · ${statusText(line)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(onClick = onEditConnection, modifier = Modifier.fillMaxWidth()) {
+                    Text("管理线路")
+                }
+            }
         }
 
         SectionCard("已保存的主机（${hosts.size}）") {
@@ -2089,12 +2155,43 @@ private fun UnreachableView(
             fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.height(8.dp))
-        Text(
-            text = connection.message,
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (connection.attempts.isEmpty()) {
+            Text(
+                text = connection.message,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(
+                    Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "已尝试 ${connection.attempts.size} 条线路",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    connection.attempts.forEach { probe ->
+                        Column {
+                            Text(
+                                text = probe.url,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = probe.reason.ifBlank { probe.status },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             text = connection.hostUrl,
@@ -2145,3 +2242,13 @@ internal fun reasonSuffix(reasons: List<String>): String =
 
 internal fun formatTime(millis: Long): String =
     SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(millis))
+
+/**
+ * 写操作的目标主机 + 当前线路（SPEC-v0.11.1 FR-8）：确认框里必须能看清发给谁，
+ * 多主机/多线路混用时不能只显示「确认」。
+ */
+internal fun writeTarget(connection: Connection?): String? {
+    val connected = connection as? Connection.Connected ?: return null
+    val line = connected.lineLabel.ifBlank { connected.lineKind }.ifBlank { "默认线路" }
+    return "${connected.meta.hostName} · $line（${instanceBadge(connected.hostUrl)}）"
+}

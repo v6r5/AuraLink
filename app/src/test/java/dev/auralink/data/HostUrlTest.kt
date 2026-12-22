@@ -46,4 +46,14 @@ class HostUrlTest {
         rejected("http://127.0.0.1:3080/host-adapter/v1")
         rejected("http://127.0.0.1:3080?token=abc")
     }
+
+    @Test
+    fun originKeepsSchemeHostAndEffectivePort() {
+        assertEquals("http://127.0.0.1:3080", HostUrl.origin("http://127.0.0.1:3080"))
+        assertEquals("https://host.example.com:443", HostUrl.origin("https://host.example.com"))
+        assertEquals("https://host.example.com:8443", HostUrl.origin("https://host.example.com:8443/"))
+        // 被 HostUrl 拒绝的地址也要能算出同源键，避免换线路时同源判断失效。
+        assertEquals("http://192.168.1.5:80", HostUrl.origin("http://192.168.1.5"))
+    }
 }
+

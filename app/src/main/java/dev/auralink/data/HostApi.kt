@@ -358,13 +358,21 @@ class HostApi(
         }
     }
 
-    /** 派活：必须带 Idempotency-Key；同一 key + 同一 body 重放返回首次响应。 */
-    fun dispatch(goal: String, idempotencyKey: String): ApiResult<DispatchResult> =
-        post(
+    /**
+     * 派活：必须带 Idempotency-Key；同一 key + 同一 body 重放返回首次响应。
+     *
+     * v0.12：可选 title（契约 DISPATCH_FIELDS 已受理）。结构化目标书用它把会话名设成
+     * 「目的」首行；title 为空时不发该字段，保持旧请求体形状不变。
+     */
+    fun dispatch(goal: String, idempotencyKey: String, title: String? = null): ApiResult<DispatchResult> {
+        val body = JSONObject().put("goal", goal)
+        if (!title.isNullOrBlank()) body.put("title", title)
+        return post(
             url = "$baseUrl$ADAPTER_PREFIX/dispatch",
-            body = JSONObject().put("goal", goal),
+            body = body,
             idempotencyKey = idempotencyKey
         ) { data, _ -> parseDispatchResult(data) }
+    }
 
     /** 任务动作（pause/resume/stop）：必须带 expectedVersion 与 Idempotency-Key。 */
     fun taskAction(
@@ -963,4 +971,26 @@ object HostUrl {
 
     fun isLoopback(host: String): Boolean =
         host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+
+    /**
+     * scheme + host + 有效端口（同源判定用）。
+     * 换线路时若同源未变，内置 WebView 可以继续用；变了就必须重建，避免沿用旧源的 cookie
+     *（SPEC-v0.11.1 FR-9 / ADR 0005）。
+     */
+    fun origin(raw: String): String {
+        val base = when (val check = check(raw)) {
+            is Check.Ok -> check.baseUrl
+            is Check.Rejected -> raw.trim()
+        }
+        val uri = runCatching { URI(base) }.getOrNull() ?: return base
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        if (scheme.isBlank() || host.isBlank()) return base
+        val port = when {
+            uri.port > 0 -> uri.port
+            scheme == "https" -> 443
+            else -> 80
+        }
+        return "$scheme://$host:$port"
+    }
 }

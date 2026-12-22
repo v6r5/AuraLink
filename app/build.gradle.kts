@@ -16,8 +16,8 @@ android {
         applicationId = "dev.auralink"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("APP_VERSION_CODE") ?: "13").toInt()
-        versionName = (System.getenv("APP_VERSION_NAME") ?: "0.11.0")
+        versionCode = (System.getenv("APP_VERSION_CODE") ?: "14").toInt()
+        versionName = (System.getenv("APP_VERSION_NAME") ?: "0.11.1")
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -41,15 +41,15 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
-            val releaseSigning = signingConfigs.findByName("release")
-            if (releaseSigning != null) {
-                signingConfig = releaseSigning
-            } else {
-                // 未配置签名 Secrets 时回退 debug 签名，仅供内测；Release 说明会标注。
-                signingConfig = signingConfigs.getByName("debug")
-            }
+            // P1：release 必须经 R8 —— 关闭时类名、字符串常量与接口路径可被 apktool/jadx 直读。
+            // 若 release 出现反射/序列化相关崩溃，先补 keep 规则（app/proguard-rules.pro），
+            // 临时回退只需把下面两行改回 false；不要改用 debug 签名出包。
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // P0：不再回退 debug 签名。debug keystore 的口令是公开的，任何人可签出同
+            // applicationId 的"更新包"覆盖安装。缺少签名 Secrets 时保持未签名产物
+            // （无法安装 = 明确失败），内测请用 assembleDebug（applicationId 带 .debug）。
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

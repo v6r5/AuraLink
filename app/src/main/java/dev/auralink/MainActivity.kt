@@ -9,9 +9,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.auralink.data.FrontMode
+import dev.auralink.data.HostUrl
 import dev.auralink.ui.Connection
 import dev.auralink.ui.ConnectScreen
 import dev.auralink.ui.AuraLinkTheme
@@ -37,17 +39,30 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             onUrlChange = viewModel::onUrlChange,
                             onTokenChange = viewModel::onTokenChange,
-                            onConnect = viewModel::connect
+                            onConnect = viewModel::connect,
+                            onAddLine = viewModel::openLineEditor,
+                            onEditLine = viewModel::editLine,
+                            onLineUrlChange = viewModel::onLineUrlChange,
+                            onLineLabelChange = viewModel::onLineLabelChange,
+                            onLinePriorityChange = viewModel::onLinePriorityChange,
+                            onSaveLine = viewModel::saveLineDraft,
+                            onCloseLineEditor = viewModel::closeLineEditor,
+                            onRemoveLine = viewModel::removeLine,
+                            onRetryLine = viewModel::retryLine,
+                            onUseLine = viewModel::useLine
                         )
 
                         Screen.Home -> if (state.frontMode == FrontMode.HOST_WEB) {
                             val hostUrl = (state.connection as? Connection.Connected)?.hostUrl
                                 ?: state.urlInput
-                            WebScreen(
-                                url = hostUrl,
-                                title = "DSH 原生 Web",
-                                onExit = { viewModel.switchFrontMode(FrontMode.NATIVE) }
-                            )
+                            // 换线路若同源（scheme+host+端口）变了，销毁并重建 WebView，不沿用旧源 cookie。
+                            key(HostUrl.origin(hostUrl)) {
+                                WebScreen(
+                                    url = hostUrl,
+                                    title = "DSH 原生 Web",
+                                    onExit = { viewModel.switchFrontMode(FrontMode.NATIVE) }
+                                )
+                            }
                         } else {
                             HomeScreen(
                             state = state,
@@ -64,6 +79,8 @@ class MainActivity : ComponentActivity() {
                             onOpenDispatch = viewModel::openDispatch,
                             onCloseDispatch = viewModel::closeDispatch,
                             onDispatchGoalChange = viewModel::onDispatchGoalChange,
+                            onSetDispatchMode = viewModel::setDispatchMode,
+                            onDispatchFieldChange = viewModel::onDispatchFieldChange,
                             onRequestDispatchConfirm = viewModel::requestDispatchConfirm,
                             onCancelDispatchConfirm = viewModel::cancelDispatchConfirm,
                             onConfirmDispatch = viewModel::confirmDispatch,
@@ -95,7 +112,8 @@ class MainActivity : ComponentActivity() {
                             onPetNameChange = viewModel::setPetName,
                             onPetSkinChange = viewModel::setPetSkin,
                             onRefreshPet = viewModel::refreshPetData,
-                            onRefreshMemory = viewModel::loadMemory
+                            onRefreshMemory = viewModel::loadMemory,
+                            onDismissLineNotice = viewModel::dismissLineNotice
                             )
                         }
                     }

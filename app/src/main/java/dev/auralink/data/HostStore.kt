@@ -33,17 +33,33 @@ class HostStore(context: Context) {
     fun load(): SavedHost? {
         migrateLegacy()
         val active = db.activeHost() ?: return null
+        // 地址取「当前线路」：多线路候选下 hosts.base_url 只是首选线路快照（ADR-0007）。
+        val line = db.activeLine(active.id)
         return SavedHost(
-            url = active.baseUrl,
+            url = line?.url ?: active.baseUrl,
             token = openStored(active.id, active.token),
             hostId = active.serverHostId.ifBlank { active.id },
             hostName = active.name
         )
     }
 
-    fun save(url: String, token: String, hostId: String, hostName: String): HostProfile {
+    /**
+     * 保存/更新主机。
+     *
+     * [savedHostId] 已知时**按 id** 更新：多线路下「当前线路」的地址可能与 `hosts.base_url`
+     * （首选线路快照）不同，若仍按 `base_url` 匹配会凭空多出一台主机。只有首次连接
+     *（还不知道 hostId）才按地址做自然键去重。
+     */
+    fun save(
+        url: String,
+        token: String,
+        hostId: String,
+        hostName: String,
+        savedHostId: String? = null
+    ): HostProfile {
         migrateLegacy()
-        val existing = db.hosts().firstOrNull { it.baseUrl == url }
+        val existing = (savedHostId?.let { db.host(it) }
+            ?: db.hosts().firstOrNull { it.baseUrl == url })
         val id = existing?.id ?: UUID.randomUUID().toString()
         val profile = HostProfile(
             id = id,
@@ -57,9 +73,81 @@ class HostStore(context: Context) {
             lastSeenAt = existing?.lastSeenAt
         )
         val saved = db.upsertHost(profile)
+        // 新主机自动补一条首选线路；已有多线路的主机保持不变（不覆盖用户手工排序）。
+        ensurePrimaryLine(saved)
         db.setActiveHost(saved.id)
         // 返回内存态的明文 token，调用方不会拿到密文。
         return saved.copy(token = token)
+    }
+
+    // ---------- 线路候选（ADR-0007，一台主机 1..N 条地址） ----------
+
+    /** 该主机保存的线路（按 priority 升序）；token 不在这里。 */
+    fun lines(hostId: String): List<HostLine> = db.lines(hostId)
+
+    fun line(lineId: String): HostLine? = db.line(lineId)
+
+    fun activeLine(hostId: String): HostLine? = db.activeLine(hostId)
+
+    /**
+     * 新增/更新一条线路。地址先过 [HostUrl.check]：远程明文 http 一律拒绝（返回 null），
+     * 调用方据此提示原因而不是写入脏地址。
+     */
+    fun saveLine(
+        hostId: String,
+        rawUrl: String,
+        label: String = "",
+        priority: Int = HostLines.PRIORITY_DEFAULT
+    ): HostLine? {
+        val ok = HostUrl.check(rawUrl) as? HostUrl.Check.Ok ?: return null
+        val id = HostLines.lineId(hostId, ok.baseUrl)
+        // 编辑已有线路（改标签/优先级）时保留探测历史，避免 REPLACE 把 last_ok_at 清空。
+        val existing = db.line(id)
+        val line = HostLine(
+            id = id,
+            hostId = hostId,
+            url = ok.baseUrl,
+            kind = HostLines.inferKind(ok.baseUrl),
+            label = label.trim(),
+            priority = priority,
+            lastStatus = existing?.lastStatus ?: HostLines.STATUS_UNKNOWN,
+            lastReason = existing?.lastReason.orEmpty(),
+            lastOkAt = existing?.lastOkAt,
+            lastTryAt = existing?.lastTryAt
+        )
+        return db.upsertLine(line)
+    }
+
+    fun removeLine(lineId: String) = db.deleteLine(lineId)
+
+    fun activateLine(hostId: String, lineId: String) = db.setActiveLine(hostId, lineId)
+
+    /** 记录一次探测结果；`ok` 时同时刷新 last_ok_at（供下次排序把最近可用的线路排前）。 */
+    fun recordProbe(lineId: String, status: String, reason: String = "") {
+        db.markLineProbe(lineId, status, reason, okAt = if (status == HostLines.STATUS_OK) System.currentTimeMillis() else null)
+    }
+
+    /**
+     * 确保主机至少有一条线路（老数据迁移与新建主机共用）。
+     * 已有多条线路时**不**改动顺序，只返回当前线路。
+     */
+    fun ensurePrimaryLine(host: HostProfile): HostLine? {
+        if (db.lines(host.id).isNotEmpty()) return db.activeLine(host.id)
+        if (host.baseUrl.isBlank()) return null
+        val invalid = HostLines.rejectsPlainRemoteHttp(host.baseUrl)
+        val line = HostLine(
+            id = HostLines.primaryLineId(host.id),
+            hostId = host.id,
+            url = host.baseUrl,
+            kind = HostLines.inferKind(host.baseUrl),
+            label = host.networkTag,
+            priority = 0,
+            lastStatus = if (invalid) HostLines.STATUS_INVALID else HostLines.STATUS_UNKNOWN,
+            lastReason = if (invalid) HostLines.REASON_PLAIN_REMOTE_HTTP else ""
+        )
+        db.upsertLine(line)
+        db.setActiveLine(host.id, line.id)
+        return line
     }
 
     // ---------- 多主机（v0.4） ----------
@@ -185,6 +273,7 @@ class HostStore(context: Context) {
         val saved = db.upsertHost(profile)
         val stored = sealForStorage(saved.id, token)
         if (stored.isNotEmpty()) db.updateHostToken(saved.id, stored)
+        ensurePrimaryLine(saved)
         db.setActiveHost(saved.id)
         // 明文 token 已迁移（或降级为内存态），从旧偏好中移除。
         prefs.edit().remove(KEY_TOKEN).apply()

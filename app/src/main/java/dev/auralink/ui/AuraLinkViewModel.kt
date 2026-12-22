@@ -6,17 +6,23 @@ import androidx.lifecycle.viewModelScope
 import dev.auralink.data.ApiResult
 import dev.auralink.data.ApprovalPage
 import dev.auralink.data.AuditEntry
+import dev.auralink.data.BriefFields
+import dev.auralink.data.DispatchBrief
 import dev.auralink.data.BackendHealth
 import dev.auralink.data.BackendHealthClient
 import dev.auralink.data.EventFeed
 import dev.auralink.data.HostApi
 import dev.auralink.data.HostHealth
+import dev.auralink.data.HostLine
+import dev.auralink.data.HostLines
 import dev.auralink.data.HostMeta
 import dev.auralink.data.FrontMode
 import dev.auralink.data.HealthProbe
 import dev.auralink.data.HostProfile
+import dev.auralink.data.HostProbe
 import dev.auralink.data.HostStore
 import dev.auralink.data.HostUrl
+import dev.auralink.data.LineProbe
 import dev.auralink.data.SidebarPrefs
 import dev.auralink.data.UiPrefs
 import dev.auralink.data.InboxPage
@@ -58,12 +64,18 @@ sealed interface Connection {
         val checkedAt: Long,
         /** 前台探活连续失败达到阈值后置位；不影响已拿到的能力表。 */
         val offline: Boolean = false,
-        val probeFailures: Int = 0
+        val probeFailures: Int = 0,
+        /** v0.11.1 多线路：当前生效的线路（address 即 hostUrl）。 */
+        val lineId: String = "",
+        val lineLabel: String = "",
+        val lineKind: String = ""
     ) : Connection
 
     data class Unreachable(
         val hostUrl: String,
-        val message: String
+        val message: String,
+        /** 多线路探测逐条失败的原因（空 = 单地址失败/地址非法）。 */
+        val attempts: List<LineProbe> = emptyList()
     ) : Connection
 }
 
@@ -116,7 +128,15 @@ data class UiState(
     val persona: LoadState<Persona> = LoadState.Idle,
     val emotion: LoadState<Emotion> = LoadState.Idle,
     /** 宠物本机外观偏好；真实人格/情绪只来自宿主 persona/emotion 只读投影。 */
-    val pet: PetUi = PetUi()
+    val pet: PetUi = PetUi(),
+    /** v0.11.1 多线路候选：当前主机的线路（只来自 host_lines 表）。 */
+    val lines: List<HostLine> = emptyList(),
+    /** 线路管理/换线路的目标主机；还没有保存过主机时为 null。 */
+    val activeHostId: String? = null,
+    /** 线路编辑对话框（增/改）。 */
+    val lineEditor: LineEditorUi = LineEditorUi(),
+    /** 成功换了线路时的非静默提示（一次性，点掉即消失）。 */
+    val lineNotice: String? = null
 ) {
     val route: Route get() = nav.route
 
@@ -144,10 +164,20 @@ data class ApprovalUi(
     val reason: String = ""
 )
 
-/** 派活表单状态。requestedKey 在提交成功后才作废，失败重试沿用同一个键。 */
+/** 派活方式：直接写目标（v0.3 旧路径）/ 结构化目标书（v0.12）。 */
+enum class DispatchMode { PLAIN, STRUCTURED }
+
+/**
+ * 派活表单状态。requestedKey 在提交成功后才作废，失败重试沿用同一个键。
+ *
+ * v0.12：mode=STRUCTURED 时由 [fields] 组合出 [goal]（纯文本，契约不变）；
+ * 切换方式不丢已填内容，便于用户在两种写法间来回比较。
+ */
 data class DispatchUi(
     val open: Boolean = false,
+    val mode: DispatchMode = DispatchMode.PLAIN,
     val goal: String = "",
+    val fields: BriefFields = BriefFields(),
     val confirmOpen: Boolean = false,
     val submitting: Boolean = false,
     val error: String? = null,
@@ -161,6 +191,16 @@ data class WriteUi(
     val submitting: Boolean = false,
     val error: String? = null,
     val receipt: String? = null
+)
+
+/** 线路编辑（/connect 的地址列表）：新增或改标签/优先级。 */
+data class LineEditorUi(
+    val open: Boolean = false,
+    val editingId: String? = null,
+    val url: String = "",
+    val label: String = "",
+    val priority: String = HostLines.PRIORITY_DEFAULT.toString(),
+    val error: String? = null
 )
 
 sealed interface WriteConfirm {
@@ -194,6 +234,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     init {
         val saved = store.load()
         val savedHosts = store.hosts()
+        val active = runCatching { store.active() }.getOrNull()
+        val activeLines = active?.let { runCatching { store.lines(it.id) }.getOrNull() }.orEmpty()
         if (saved != null) {
             currentToken = saved.token
             _state.value = UiState(
@@ -206,7 +248,9 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 frontMode = uiPrefs.frontMode(),
                 backendUrl = uiPrefs.backendUrl(),
                 tokenVaultDegraded = store.tokenStorageDegraded,
-                pet = PetUi(name = petPrefs.name(), skinId = petPrefs.skinId())
+                pet = PetUi(name = petPrefs.name(), skinId = petPrefs.skinId()),
+                activeHostId = active?.id,
+                lines = activeLines
             )
             connect(restoring = true)
         } else {
@@ -218,7 +262,9 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                     backendUrl = uiPrefs.backendUrl(),
                     tokenVaultDegraded = store.tokenStorageDegraded,
                     pet = PetUi(name = petPrefs.name(), skinId = petPrefs.skinId()),
-                    outboxPending = runCatching { store.pendingCount() }.getOrDefault(0)
+                    outboxPending = runCatching { store.pendingCount() }.getOrDefault(0),
+                    activeHostId = active?.id,
+                    lines = activeLines
                 )
             }
         }
@@ -228,15 +274,159 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     fun switchHost(id: String) {
         val host = store.hosts().firstOrNull { it.id == id } ?: return
         store.activate(id)
+        val line = store.activeLine(id)
+        val lines = store.lines(id)
         _state.update {
             it.copy(
-                urlInput = host.baseUrl,
+                urlInput = line?.url ?: host.baseUrl,
                 tokenInput = host.token,
                 formError = null,
-                hosts = store.hosts()
+                hosts = store.hosts(),
+                activeHostId = id,
+                lines = lines,
+                lineEditor = LineEditorUi(),
+                lineNotice = null
             )
         }
         connect(restoring = false)
+    }
+
+    // ---------- v0.11.1 多线路候选：线路管理（SPEC-v0.11.1 FR-7） ----------
+
+    /** 汇总当前主机的线路（含上次探测真实结果）；没有保存过主机时为空。 */
+    fun refreshLines() {
+        val active = runCatching { store.active() }.getOrNull()
+        val lines = active?.let { runCatching { store.lines(it.id) }.getOrNull() }.orEmpty()
+        _state.update { it.copy(lines = lines, activeHostId = active?.id) }
+    }
+
+    /** 打开「添加线路」对话框；还没有保存主机时如实提示（不伪造一条可用线路）。 */
+    fun openLineEditor() {
+        val active = runCatching { store.active() }.getOrNull()
+        _state.update {
+            it.copy(
+                lineEditor = LineEditorUi(
+                    open = true,
+                    priority = ((it.lines.minOfOrNull { line -> line.priority } ?: HostLines.PRIORITY_DEFAULT) + 10).toString(),
+                    error = if (active == null) "先成功连接一次主机并保存，才能为它添加线路" else null
+                )
+            )
+        }
+    }
+
+    /** 编辑已有线路的地址/标签/优先级（同一地址 id 稳定，探测历史保留）。 */
+    fun editLine(lineId: String) {
+        val line = runCatching { store.line(lineId) }.getOrNull() ?: return
+        _state.update {
+            it.copy(
+                lineEditor = LineEditorUi(
+                    open = true,
+                    editingId = line.id,
+                    url = line.url,
+                    label = line.label,
+                    priority = line.priority.toString()
+                )
+            )
+        }
+    }
+
+    fun closeLineEditor() {
+        _state.update { it.copy(lineEditor = LineEditorUi()) }
+    }
+
+    fun onLineUrlChange(value: String) {
+        _state.update { it.copy(lineEditor = it.lineEditor.copy(url = value, error = null)) }
+    }
+
+    fun onLineLabelChange(value: String) {
+        _state.update { it.copy(lineEditor = it.lineEditor.copy(label = value.take(40), error = null)) }
+    }
+
+    fun onLinePriorityChange(value: String) {
+        _state.update {
+            it.copy(lineEditor = it.lineEditor.copy(priority = value.filter { ch -> ch.isDigit() }.take(3), error = null))
+        }
+    }
+
+    /** 保存线路；地址先过 HostUrl（远程明文 http 一律拒绝），失败保留草稿并显示原因。 */
+    fun saveLineDraft() {
+        val draft = _state.value.lineEditor
+        val active = runCatching { store.active() }.getOrNull()
+        if (active == null) {
+            _state.update { it.copy(lineEditor = draft.copy(error = "先成功连接一次主机并保存，才能添加线路")) }
+            return
+        }
+        val priority = draft.priority.trim().toIntOrNull()
+        if (priority == null || priority !in 0..999) {
+            _state.update { it.copy(lineEditor = draft.copy(error = "优先级需为 0–999 的整数")) }
+            return
+        }
+        val line = runCatching { store.saveLine(active.id, draft.url, draft.label, priority) }.getOrNull()
+        if (line == null) {
+            _state.update {
+                it.copy(lineEditor = draft.copy(error = "地址不合法：只填主机与端口；远程主机必须使用 https"))
+            }
+            return
+        }
+        runCatching { store.audit("line_saved", "${line.url} · priority=$priority") }
+        val lines = runCatching { store.lines(active.id) }.getOrDefault(emptyList())
+        _state.update {
+            it.copy(lineEditor = LineEditorUi(), activeHostId = active.id, lines = lines)
+        }
+    }
+
+    /** 删除线路；至少保留一条（否则主机没有可连地址）。 */
+    fun removeLine(lineId: String) {
+        val active = runCatching { store.active() }.getOrNull() ?: return
+        val lines = runCatching { store.lines(active.id) }.getOrDefault(emptyList())
+        if (lines.size <= 1) {
+            _state.update { it.copy(lineEditor = it.lineEditor.copy(error = "至少保留一条线路")) }
+            return
+        }
+        runCatching { store.removeLine(lineId) }
+        runCatching { store.audit("line_removed", lineId) }
+        val remaining = runCatching { store.lines(active.id) }.getOrDefault(emptyList())
+        _state.update {
+            it.copy(
+                lines = remaining,
+                activeHostId = active.id,
+                lineEditor = it.lineEditor.copy(error = null)
+            )
+        }
+    }
+
+    /** 把某条线路设为当前并优先探测它（失败仍会按优先级试其它线路）。 */
+    fun useLine(lineId: String) {
+        val active = runCatching { store.active() }.getOrNull() ?: return
+        val line = runCatching { store.lines(active.id) }.getOrDefault(emptyList())
+            .firstOrNull { it.id == lineId } ?: return
+        runCatching { store.activateLine(active.id, lineId) }
+        _state.update {
+            it.copy(
+                urlInput = line.url,
+                tokenInput = it.tokenInput.ifBlank { active.token },
+                formError = null,
+                lineNotice = null
+            )
+        }
+        connect(restoring = false, preferredUrl = line.url)
+    }
+
+    /** 手动重试一条线路：先清掉它的冷却状态，再按优先级探测（冷却只挡自动排序）。 */
+    fun retryLine(lineId: String) {
+        val active = runCatching { store.active() }.getOrNull() ?: return
+        val line = runCatching { store.lines(active.id) }.getOrDefault(emptyList())
+            .firstOrNull { it.id == lineId } ?: return
+        runCatching { store.recordProbe(lineId, HostLines.STATUS_UNKNOWN, "") }
+        val lines = runCatching { store.lines(active.id) }.getOrDefault(emptyList())
+        _state.update {
+            it.copy(urlInput = line.url, formError = null, lines = lines, lineNotice = null)
+        }
+        connect(restoring = false, preferredUrl = line.url)
+    }
+
+    fun dismissLineNotice() {
+        _state.update { it.copy(lineNotice = null) }
     }
 
     /** 切前端承载模式（Q1-B / ADR 0005）；只改 UI 偏好，不发请求。 */
@@ -520,11 +710,17 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     fun editConnection() {
         connectJob?.cancel()
         healthJob?.cancel()
+        val active = runCatching { store.active() }.getOrNull()
+        val lines = active?.let { runCatching { store.lines(it.id) }.getOrNull() }.orEmpty()
         _state.update {
             it.copy(
                 screen = Screen.Connect,
                 connection = Connection.Idle,
-                formError = null
+                formError = null,
+                activeHostId = active?.id,
+                lines = lines,
+                lineEditor = LineEditorUi(),
+                lineNotice = null
             )
         }
     }
@@ -783,9 +979,47 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(dispatch = it.dispatch.copy(goal = value.take(2000), error = null)) }
     }
 
+    /** 切换派活方式：不丢弃另一种方式已填的内容。 */
+    fun setDispatchMode(mode: DispatchMode) {
+        _state.update {
+            val dispatch = it.dispatch
+            val goal = if (mode == DispatchMode.STRUCTURED) DispatchBrief.compose(dispatch.fields) else dispatch.goal
+            it.copy(dispatch = dispatch.copy(mode = mode, goal = goal, error = null))
+        }
+    }
+
+    /**
+     * 结构化目标书单字段输入：写入后立即重算 goal（供二次确认展示同一份全文），
+     * 超长由 [DispatchBrief.issues] 在提交前拦下，这里不做静默截断。
+     */
+    fun onDispatchFieldChange(key: String, value: String) {
+        _state.update {
+            val fields = DispatchBrief.withField(it.dispatch.fields, key, value)
+            it.copy(
+                dispatch = it.dispatch.copy(
+                    fields = fields,
+                    goal = DispatchBrief.compose(fields),
+                    error = null
+                )
+            )
+        }
+    }
+
     fun requestDispatchConfirm() {
         val snapshot = _state.value
-        val goal = snapshot.dispatch.goal.trim()
+        val dispatch = snapshot.dispatch
+        val goal = if (dispatch.mode == DispatchMode.STRUCTURED) {
+            DispatchBrief.compose(dispatch.fields)
+        } else {
+            dispatch.goal.trim()
+        }
+        if (dispatch.mode == DispatchMode.STRUCTURED) {
+            val issues = DispatchBrief.issues(dispatch.fields)
+            if (issues.isNotEmpty()) {
+                _state.update { it.copy(dispatch = it.dispatch.copy(goal = goal, error = issues.joinToString("；"))) }
+                return
+            }
+        }
         if (goal.isEmpty()) {
             _state.update { it.copy(dispatch = it.dispatch.copy(error = "请填写目标描述")) }
             return
@@ -797,7 +1031,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
         val key = snapshot.dispatch.idempotencyKey ?: newIdempotencyKey("dispatch")
         _state.update {
-            it.copy(dispatch = it.dispatch.copy(confirmOpen = true, error = null, idempotencyKey = key))
+            it.copy(dispatch = it.dispatch.copy(goal = goal, confirmOpen = true, error = null, idempotencyKey = key))
         }
     }
 
@@ -808,8 +1042,14 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     fun confirmDispatch() {
         val snapshot = _state.value
         val connection = snapshot.connection as? Connection.Connected ?: return
-        val goal = snapshot.dispatch.goal.trim()
-        val key = snapshot.dispatch.idempotencyKey ?: newIdempotencyKey("dispatch")
+        val dispatch = snapshot.dispatch
+        val goal = if (dispatch.mode == DispatchMode.STRUCTURED) {
+            DispatchBrief.compose(dispatch.fields)
+        } else {
+            dispatch.goal.trim()
+        }
+        val title = if (dispatch.mode == DispatchMode.STRUCTURED) DispatchBrief.title(dispatch.fields) else null
+        val key = dispatch.idempotencyKey ?: newIdempotencyKey("dispatch")
         if (goal.isEmpty()) {
             _state.update { it.copy(dispatch = it.dispatch.copy(confirmOpen = false, error = "请填写目标描述")) }
             return
@@ -821,7 +1061,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         writeJob?.cancel()
         writeJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                HostApi(connection.hostUrl, currentToken).dispatch(goal, key)
+                HostApi(connection.hostUrl, currentToken).dispatch(goal, key, title)
             }
             when (result) {
                 is ApiResult.Success -> {
@@ -1279,7 +1519,14 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         return "$label 能力不可用（$reason）"
     }
 
-    private fun connect(restoring: Boolean) {
+    /**
+     * 连接主机（v0.11.1 起支持多线路候选，SPEC-v0.11.1 FR-6）：
+     * - 输入地址属于当前已保存主机的线路 → 按线路优先级逐条探测，第一条可用的即为当前线路；
+     * - 否则只探测这一个手动地址（成功后由 save() 落成该主机的首选线路）。
+     * 两阶段探测：/meta 先判「是不是适配层 + 主机身份是否相符」，再取 /health 判可用。
+     * 探测结果只写真实状态（last_status / last_ok_at），不做乐观标记。
+     */
+    private fun connect(restoring: Boolean, preferredUrl: String? = null) {
         val snapshot = _state.value
 
         val urlCheck = HostUrl.check(snapshot.urlInput)
@@ -1303,54 +1550,84 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        // 候选集合：同一主机内按线路排序；手输地址不在线路里时只连这一条（不跨主机回退）。
+        val savedHost = runCatching { store.active() }.getOrNull()
+        val savedLines = savedHost?.let { host ->
+            runCatching { store.lines(host.id) }.getOrDefault(emptyList())
+        }.orEmpty()
+        val candidates: List<HostLine> = if (savedHost != null && savedLines.any { it.url == baseUrl }) {
+            val ordered = HostLines.orderForProbe(savedLines)
+            val preferred = preferredUrl?.let { url -> ordered.firstOrNull { it.url == url } }
+            if (preferred == null) ordered else listOf(preferred) + ordered.filterNot { it.id == preferred.id }
+        } else {
+            listOf(
+                HostLine(
+                    id = "",
+                    hostId = savedHost?.id.orEmpty(),
+                    url = baseUrl,
+                    kind = HostLines.inferKind(baseUrl)
+                )
+            )
+        }
+
         connectJob?.cancel()
         memoryJob?.cancel()
         personaJob?.cancel()
         emotionJob?.cancel()
-        _state.update { it.copy(connection = Connection.Connecting, formError = null) }
+        _state.update { it.copy(connection = Connection.Connecting, formError = null, lineNotice = null) }
         connectJob = viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
-                val api = HostApi(baseUrl, token)
-                val meta = api.fetchMeta()
-                if (meta is ApiResult.Failure) {
-                    Outcome.Failed(meta)
-                } else {
-                    @Suppress("UNCHECKED_CAST")
-                    val metaSuccess = meta as ApiResult.Success<HostMeta>
-                    val health = api.fetchHealth()
-                    if (health is ApiResult.Failure) {
-                        Outcome.Failed(health)
-                    } else {
-                        @Suppress("UNCHECKED_CAST")
-                        val healthSuccess = health as ApiResult.Success<HostHealth>
-                        Outcome.Loaded(
-                            metaSuccess.value,
-                            healthSuccess.value,
-                            metaSuccess.traceId.orEmpty()
-                        )
-                    }
-                }
+                probeCandidates(candidates, savedHost?.serverHostId.orEmpty(), token)
             }
 
             when (outcome) {
                 is Outcome.Loaded -> {
-                    store.save(baseUrl, token, outcome.meta.hostId, outcome.meta.hostName)
-                    store.markSeen("reachable")
-                    store.audit(
-                        "connect",
-                        "${outcome.meta.hostName} · ${outcome.meta.dshVersion}",
-                        traceId = outcome.traceId
-                    )
+                    val meta = outcome.meta
+                    val saved = withContext(Dispatchers.IO) {
+                        // 已知主机按 id 更新：多线路下当前线路地址可能与 base_url 快照不同，
+                        // 若仍按地址做自然键就会凭空多出一台主机。
+                        val profile = store.save(
+                            url = outcome.line.url,
+                            token = token,
+                            hostId = meta.hostId,
+                            hostName = meta.hostName,
+                            savedHostId = savedHost?.id
+                        )
+                        // 手动单地址没有线路行：保存后补一条首选线路并标 ok。
+                        val lineId = outcome.line.id.ifBlank {
+                            store.lines(profile.id).firstOrNull { it.url == outcome.line.url }?.id.orEmpty()
+                        }
+                        if (lineId.isNotBlank()) {
+                            if (outcome.line.id.isBlank()) store.recordProbe(lineId, HostLines.STATUS_OK)
+                            store.activateLine(profile.id, lineId)
+                        }
+                        store.markSeen("reachable")
+                        store.audit(
+                            "connect",
+                            buildString {
+                                append(meta.hostName).append(" · ").append(meta.dshVersion)
+                                if (outcome.attempts.isNotEmpty()) {
+                                    append(" · 已换线路（共试 ").append(outcome.attempts.size + 1).append(" 条）")
+                                }
+                            },
+                            traceId = outcome.traceId
+                        )
+                        profile
+                    }
                     currentToken = token
+                    val notice = HostProbe.switchedNotice(outcome.attempts, outcome.line.url, outcome.line.label)
                     _state.update {
                         it.copy(
                             screen = Screen.Home,
-                            urlInput = baseUrl,
+                            urlInput = outcome.line.url,
                             connection = Connection.Connected(
-                                hostUrl = baseUrl,
-                                meta = outcome.meta,
+                                hostUrl = outcome.line.url,
+                                meta = meta,
                                 health = outcome.health,
-                                checkedAt = System.currentTimeMillis()
+                                checkedAt = System.currentTimeMillis(),
+                                lineId = outcome.line.id,
+                                lineLabel = outcome.line.label,
+                                lineKind = outcome.line.kind
                             ),
                             formError = null,
                             inbox = LoadState.Idle,
@@ -1368,7 +1645,10 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             memory = LoadState.Idle,
                             persona = LoadState.Idle,
                             emotion = LoadState.Idle,
-                            hosts = store.hosts()
+                            hosts = store.hosts(),
+                            activeHostId = saved.id,
+                            lines = store.lines(saved.id),
+                            lineNotice = notice
                         )
                     }
                     ensureTabLoaded()
@@ -1379,19 +1659,24 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 is Outcome.Failed -> {
-                    val message = outcome.failure.displayMessage()
-                    store.markSeen("unreachable")
-                    store.audit("connect_failed", message.take(200), traceId = outcome.failure.traceId.orEmpty())
+                    // 逐条列出已尝试线路与原因，不用一句「未知错误」掩盖探测过程。
+                    val summary = HostProbe.attemptsSummary(outcome.attempts).ifBlank { "未找到可用线路" }
+                    val refreshedLines = withContext(Dispatchers.IO) {
+                        store.markSeen("unreachable")
+                        store.audit("connect_failed", summary.take(400))
+                        savedHost?.let { store.lines(it.id) }.orEmpty()
+                    }
                     if (restoring || _state.value.screen == Screen.Home) {
                         _state.update {
                             it.copy(
                                 screen = Screen.Home,
-                                connection = Connection.Unreachable(baseUrl, message)
+                                connection = Connection.Unreachable(baseUrl, summary, outcome.attempts),
+                                lines = refreshedLines
                             )
                         }
                     } else {
                         _state.update {
-                            it.copy(connection = Connection.Idle, formError = message)
+                            it.copy(connection = Connection.Idle, formError = summary, lines = refreshedLines)
                         }
                     }
                 }
@@ -1399,8 +1684,76 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * 按候选顺序逐条探测：/meta（是否适配层 + hostId 相符）→ /health。
+     * 成功的线路写 last_ok_at 并切为当前线路；失败的写 last_status/last_reason 后试下一条。
+     */
+    private fun probeCandidates(
+        candidates: List<HostLine>,
+        expectedHostId: String,
+        token: String
+    ): Outcome {
+        val attempts = mutableListOf<LineProbe>()
+        for (line in candidates) {
+            if (line.lastStatus == HostLines.STATUS_INVALID) {
+                attempts += LineProbe(line.id, line.url, HostLines.STATUS_INVALID, line.lastReason)
+                continue
+            }
+            val api = HostApi(line.url, token)
+            val meta = api.fetchMeta()
+            if (meta is ApiResult.Failure) {
+                val verdict = HostProbe.classify(meta)
+                attempts += LineProbe(line.id, line.url, verdict.status, verdict.reason)
+                recordProbe(line, verdict.status, verdict.reason)
+                continue
+            }
+            @Suppress("UNCHECKED_CAST")
+            val metaSuccess = meta as ApiResult.Success<HostMeta>
+            if (HostProbe.hostMismatch(expectedHostId, metaSuccess.value.hostId)) {
+                val reason = "主机身份不符（期望 $expectedHostId，实际 ${metaSuccess.value.hostId}），已拒绝该线路"
+                attempts += LineProbe(line.id, line.url, HostLines.STATUS_HOST_MISMATCH, reason)
+                recordProbe(line, HostLines.STATUS_HOST_MISMATCH, reason)
+                continue
+            }
+            val health = api.fetchHealth()
+            if (health is ApiResult.Failure) {
+                val verdict = HostProbe.classify(health)
+                attempts += LineProbe(line.id, line.url, verdict.status, verdict.reason)
+                recordProbe(line, verdict.status, verdict.reason)
+                continue
+            }
+            @Suppress("UNCHECKED_CAST")
+            val healthSuccess = health as ApiResult.Success<HostHealth>
+            if (line.id.isNotBlank()) {
+                recordProbe(line, HostLines.STATUS_OK, "")
+                runCatching { store.activateLine(line.hostId, line.id) }
+            }
+            return Outcome.Loaded(
+                meta = metaSuccess.value,
+                health = healthSuccess.value,
+                traceId = metaSuccess.traceId.orEmpty(),
+                line = line,
+                attempts = attempts
+            )
+        }
+        return Outcome.Failed(attempts)
+    }
+
+    /** 只记录真实探测结果；手输地址没有线路行时跳过（由 save() 补行后再标 ok）。 */
+    private fun recordProbe(line: HostLine, status: String, reason: String) {
+        if (line.id.isBlank()) return
+        runCatching { store.recordProbe(line.id, status, reason) }
+    }
+
     private sealed interface Outcome {
-        data class Loaded(val meta: HostMeta, val health: HostHealth, val traceId: String) : Outcome
-        data class Failed(val failure: ApiResult.Failure) : Outcome
+        data class Loaded(
+            val meta: HostMeta,
+            val health: HostHealth,
+            val traceId: String,
+            val line: HostLine,
+            val attempts: List<LineProbe>
+        ) : Outcome
+
+        data class Failed(val attempts: List<LineProbe>) : Outcome
     }
 }
