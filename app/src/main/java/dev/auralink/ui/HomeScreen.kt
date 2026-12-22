@@ -49,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -1654,6 +1656,17 @@ private fun MineTab(
                 "本地存储：" + (localStorageBytes?.let { b -> String.format("%.1f MB", b / (1024.0 * 1024.0)) } ?: "采集中…"),
                 style = MaterialTheme.typography.bodySmall
             )
+            val clipboard = LocalClipboardManager.current
+            val diag = buildString {
+                appendLine("AuraLink " + appVer)
+                appendLine("host=" + meta.hostId + " name=" + meta.hostName)
+                appendLine("dsh=" + meta.dshVersion + " adapter=" + meta.adapterVersion + " contract=v" + meta.contractMajor + "." + meta.contractMinor)
+                appendLine("capabilities=" + meta.capabilities.size)
+                appendLine("hosts=" + hosts.size + " outbox=" + outboxPending)
+                appendLine("storage=" + (localStorageBytes?.toString() ?: "—") + "B")
+            }
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = { clipboard.setText(AnnotatedString(diag)) }) { Text("复制诊断信息") }
         }
 
         SectionCard("外部应用") {
@@ -2542,4 +2555,3 @@ private fun MaintenanceRows(view: LoadState<MaintenanceInfo>, onRetry: () -> Uni
         }
     }
 }
-
