@@ -65,6 +65,7 @@ import dev.auralink.data.ProjectInfo
 import dev.auralink.data.MaintenanceInfo
 import dev.auralink.data.ThemeMode
 import dev.auralink.data.ChatInfo
+import dev.auralink.data.FeedbackTicket
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.Capability
@@ -166,7 +167,8 @@ fun HomeScreen(
     onRefreshProjects: () -> Unit = {},
     onRefreshMaintenance: () -> Unit = {},
     onSetThemeMode: (ThemeMode) -> Unit = {},
-    onRefreshChats: () -> Unit = {}
+    onRefreshChats: () -> Unit = {},
+    onRefreshFeedback: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -311,7 +313,8 @@ fun HomeScreen(
                 onRefreshProjects = onRefreshProjects,
                 onRefreshMaintenance = onRefreshMaintenance,
                 onSetThemeMode = onSetThemeMode,
-                onRefreshChats = onRefreshChats
+                onRefreshChats = onRefreshChats,
+                onRefreshFeedback = onRefreshFeedback
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -377,7 +380,8 @@ private fun ConnectedContent(
     onRefreshProjects: () -> Unit,
     onRefreshMaintenance: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
-    onRefreshChats: () -> Unit
+    onRefreshChats: () -> Unit,
+    onRefreshFeedback: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -500,6 +504,8 @@ private fun ConnectedContent(
                     onRefreshAgents = onRefreshAgents,
                     onRefreshProjects = onRefreshProjects,
                     maintenanceView = state.maintenanceView,
+                    feedbackView = state.feedbackView,
+                    onRefreshFeedback = onRefreshFeedback,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1575,6 +1581,8 @@ private fun MineTab(
     onRefreshAgents: () -> Unit,
     onRefreshProjects: () -> Unit,
     maintenanceView: LoadState<MaintenanceInfo>,
+    feedbackView: LoadState<List<FeedbackTicket>>,
+    onRefreshFeedback: () -> Unit,
     onRefreshMaintenance: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     frontMode: FrontMode,
@@ -1686,6 +1694,12 @@ private fun MineTab(
             Text("语言：" + locale.displayLanguage + "（" + locale.toLanguageTag() + "）", style = MaterialTheme.typography.bodySmall)
             Text("时区：" + java.util.TimeZone.getDefault().id, style = MaterialTheme.typography.bodySmall)
             Text("跟随系统；应用内切换待后续（契约/系统 API 支持后接入）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        SectionCard("反馈（只读）") {
+            ReadOnlyRows("我的反馈", feedbackView, onRefreshFeedback) { t ->
+                (t.title ?: t.id) + (t.status?.let { " · " + it } ?: "")
+            }
         }
 
         SectionCard("外观") {

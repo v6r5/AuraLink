@@ -289,6 +289,17 @@ data class FileListPage(
     val nextCursor: String? = null
 )
 
+// ---------- v0.17 反馈/工单只读（adapter-first） ----------
+
+data class FeedbackTicket(
+    val id: String,
+    val title: String? = null,
+    val type: String? = null,
+    val status: String? = null,
+    val severity: String? = null,
+    val updatedAt: String? = null
+)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -463,6 +474,10 @@ class HostApi(
         val q = "root=" + encodeQuery(root) + "&path=" + encodeQuery(path)
         return get("$baseUrl$ADAPTER_PREFIX/files/list?$q") { data, _ -> parseFiles(data) }
     }
+
+    /** v0.17 反馈/工单列表只读（能力 feedback；适配层先行）。 */
+    fun fetchFeedbackTickets(): ApiResult<List<FeedbackTicket>> =
+        get("$baseUrl$ADAPTER_PREFIX/feedback/tickets") { data, _ -> parseFeedbackTickets(data) }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
     fun fetchEvents(cursor: String? = null, limit: Int? = null): ApiResult<EventPage> {
@@ -1088,6 +1103,22 @@ internal fun parseFiles(data: JSONObject): FileListPage {
         entries = entries,
         nextCursor = data.optString("nextCursor", "").takeIf { it.isNotBlank() && it != "null" }
     )
+}
+
+internal fun parseFeedbackTickets(data: JSONObject): List<FeedbackTicket> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "ticketId", "fbId")
+        if (id.isBlank()) return@mapNotNull null
+        FeedbackTicket(
+            id = id,
+            title = obj.optString("title", "").takeIf { it.isNotBlank() },
+            type = obj.optString("type", "").takeIf { it.isNotBlank() },
+            status = obj.optString("status", "").takeIf { it.isNotBlank() },
+            severity = obj.optString("severity", "").takeIf { it.isNotBlank() },
+            updatedAt = obj.optString("updatedAt", "").takeIf { it.isNotBlank() }
+        )
+    }
 }
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {

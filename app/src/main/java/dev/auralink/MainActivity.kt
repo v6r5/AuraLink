@@ -127,7 +127,8 @@ class MainActivity : ComponentActivity() {
                             onRefreshProjects = viewModel::loadProjects,
                             onRefreshMaintenance = viewModel::loadMaintenance,
                             onSetThemeMode = viewModel::setThemeMode,
-                            onRefreshChats = viewModel::loadChats
+                            onRefreshChats = viewModel::loadChats,
+                            onRefreshFeedback = viewModel::loadFeedback
                             )
                         }
                     }

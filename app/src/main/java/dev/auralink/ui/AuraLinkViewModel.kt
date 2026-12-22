@@ -36,6 +36,7 @@ import dev.auralink.data.ProjectInfo
 import dev.auralink.data.MaintenanceInfo
 import dev.auralink.data.ThemeMode
 import dev.auralink.data.ChatInfo
+import dev.auralink.data.FeedbackTicket
 import dev.auralink.data.ProviderInfo
 import dev.auralink.data.UsageInfo
 import dev.auralink.data.Persona
@@ -155,6 +156,8 @@ data class UiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** v0.15 对话只读投影（适配层先行）。 */
     val chatsView: LoadState<List<ChatInfo>> = LoadState.Idle,
+    /** v0.17 反馈/工单只读投影（适配层先行）。 */
+    val feedbackView: LoadState<List<FeedbackTicket>> = LoadState.Idle,
     /** v0.11.3 外部应用入口：状态只来自真实探测。 */
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
@@ -274,6 +277,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var maintenanceJob: Job? = null
     private var storageJob: Job? = null
     private var chatsJob: Job? = null
+    private var feedbackJob: Job? = null
     private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
@@ -1637,6 +1641,31 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.17 反馈/工单只读投影：能力未就绪即显示原因，不发请求。 */
+    fun loadFeedback() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "feedback", "反馈")
+        if (gate != null) {
+            _state.update { it.copy(feedbackView = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(feedbackView = LoadState.Loading) }
+        feedbackJob?.cancel()
+        feedbackJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchFeedbackTickets() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                it.copy(
+                    feedbackView = when (result) {
+                        is ApiResult.Success -> LoadState.Ready(result.value)
+                        is ApiResult.Failure -> LoadState.Failed(result.displayMessage())
+                    }
+                )
+            }
+        }
+    }
+
     /** v0.15 对话列表只读投影：能力未就绪即显示原因，不发请求。 */
     fun loadChats() {
         val snapshot = _state.value
@@ -1845,6 +1874,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 if (snapshot.projectsView is LoadState.Idle) loadProjects()
                 if (snapshot.maintenanceView is LoadState.Idle) loadMaintenance()
                 if (snapshot.localStorageBytes == null) loadLocalStorage()
+                if (snapshot.feedbackView is LoadState.Idle) loadFeedback()
             }
         }
     }
