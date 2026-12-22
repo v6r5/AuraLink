@@ -300,6 +300,8 @@ data class FeedbackTicket(
     val updatedAt: String? = null
 )
 
+data class FeedbackCreateResult(val id: String, val status: String? = null)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -478,6 +480,18 @@ class HostApi(
     /** v0.17 反馈/工单列表只读（能力 feedback；适配层先行）。 */
     fun fetchFeedbackTickets(): ApiResult<List<FeedbackTicket>> =
         get("$baseUrl$ADAPTER_PREFIX/feedback/tickets") { data, _ -> parseFeedbackTickets(data) }
+
+    /** v0.17 新建反馈（写；需 Idempotency-Key；适配层先行）。 */
+    fun submitFeedback(type: String, title: String, description: String, severity: String?, idempotencyKey: String): ApiResult<FeedbackCreateResult> {
+        val body = JSONObject().put("type", type).put("title", title)
+        if (description.isNotBlank()) body.put("description", description)
+        if (!severity.isNullOrBlank()) body.put("severity", severity)
+        return post(
+            url = "$baseUrl$ADAPTER_PREFIX/feedback/tickets",
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> FeedbackCreateResult(id = data.optString("id", ""), status = data.optString("status", "").takeIf { it.isNotBlank() }) }
+    }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
     fun fetchEvents(cursor: String? = null, limit: Int? = null): ApiResult<EventPage> {

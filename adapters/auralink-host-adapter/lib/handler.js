@@ -213,6 +213,7 @@ export function createAdapterHandler(options = {}) {
     const chatsProvider = pickReadonlyProvider(services.chatsProvider);
     // v0.17：反馈/工单只读（适配层先行，待契约 v1.1 收编）
     const feedbackProvider = pickReadonlyProvider(services.feedbackProvider);
+    const feedbackCreateProvider = services.feedbackProvider && typeof services.feedbackProvider.create === 'function' ? services.feedbackProvider : null;
     // v0.13 files：宿主声明允许根（供 App 知道可列哪些根；无则空数组，不伪造）
     const filesProvider = services.filesProvider && typeof services.filesProvider.list === 'function'
         ? services.filesProvider
@@ -600,6 +601,52 @@ export function createAdapterHandler(options = {}) {
         }
 
         const payload = envelope({ taskId }, availability('ready', [], 'sessionController'));
+        remember(key, fingerprint, 201, payload);
+        return send(res, 201, payload);
+    };
+
+    const FEEDBACK_FIELDS = new Set(['type', 'title', 'description', 'severity', 'steps']);
+    const handleFeedbackCreate = async (req, res, scope) => {
+        if (rejectScope(res, scope)) return;
+        if (!feedbackCreateProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主未接入反馈提供方', { reason: 'NO_PROVIDER' });
+        }
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try {
+            body = await readJsonBody(req);
+        } catch (error) {
+            return sendError(res, 400, 'VALIDATION_FAILED', error.message, {
+                reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY'
+            });
+        }
+        const unknown = Object.keys(body).find((field) => !FEEDBACK_FIELDS.has(field));
+        if (unknown) {
+            return sendError(res, 400, 'UNSUPPORTED_FIELD', `宿主未受理字段：${unknown}`, { field: unknown });
+        }
+        const type = typeof body.type === 'string' ? body.type.trim() : '';
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        if (!type) return sendError(res, 400, 'VALIDATION_FAILED', 'type 必填', { reason: 'TYPE_REQUIRED' });
+        if (!title) return sendError(res, 400, 'VALIDATION_FAILED', 'title 必填', { reason: 'TITLE_REQUIRED' });
+        if (title.length > 200) return sendError(res, 400, 'VALIDATION_FAILED', 'title 超过 200 字', { reason: 'TITLE_TOO_LONG' });
+        const description = typeof body.description === 'string' ? body.description.trim() : '';
+        const severity = typeof body.severity === 'string' ? body.severity.trim() : undefined;
+        const steps = typeof body.steps === 'string' ? body.steps.trim() : undefined;
+        const fingerprint = fingerprintOf({ endpoint: 'POST /feedback/tickets', type, title, description, severity, steps });
+        if (replay(res, key, fingerprint)) return;
+        let created;
+        try {
+            created = await feedbackCreateProvider.create({ type, title, description, ...(severity ? { severity } : {}), ...(steps ? { steps } : {}) });
+        } catch (error) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '创建反馈失败', { reason: (error && error.code) || 'UPSTREAM_ERROR' });
+        }
+        const id = created && firstNonEmptyString(created.id, created.ticketId);
+        if (id === undefined) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '宿主未返回反馈单标识');
+        }
+        const status = nonEmptyString(created.status);
+        const payload = envelope({ id, ...(status !== undefined ? { status } : {}) }, availability('ready', [], 'feedbackProvider'));
         remember(key, fingerprint, 201, payload);
         return send(res, 201, payload);
     };
@@ -1666,6 +1713,9 @@ export function createAdapterHandler(options = {}) {
             }
 
             // 4) 写路径（v0.3）：派活与任务动作
+            if (method === 'POST' && path === '/feedback/tickets') {
+                return handleFeedbackCreate(req, res, scope);
+            }
             if (method === 'POST' && path === '/dispatch') {
                 return handleDispatch(req, res, scope);
             }
