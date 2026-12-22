@@ -64,6 +64,9 @@ export function apply(ctx, config = {}) {
     const pluginsProvider = readInjected('pluginsProvider') || config.pluginsProvider;
     const backupProvider = readInjected('backupProvider') || config.backupProvider;
     const securityProvider = readInjected('securityProvider') || config.securityProvider;
+    // v0.24：详情只读（项目 / 智能体）与知识库文档列表（adapter-first）
+    const projectProvider = readInjected('projectProvider') || config.projectProvider;
+    const agentProvider = readInjected('agentProvider') || config.agentProvider;
 
     const handler = createAdapterHandler({
         hostId: config.hostId || 'dsh-local',
@@ -93,6 +96,8 @@ export function apply(ctx, config = {}) {
             pluginsProvider,
             backupProvider,
             securityProvider,
+            projectProvider,
+            agentProvider,
             // 写路径：派活 = 建会话 + 投提示词；停止 = 取消当前回合。
             sessionController: typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
         }

@@ -147,7 +147,7 @@ function capabilityTable(checkedAt, supported, writable = new Set(), unavailable
     };
     const table = build(CAPABILITY_DEFS);
     // 适配层先行能力（契约 v1.1 待收编）：契约 CAPABILITY_DEFS 未含的键恒发出，缺 provider 时 unavailable+NO_PROVIDER。
-    for (const key of ['chats', 'feedback', 'notifications', 'knowledge', 'plugins', 'backup', 'security']) {
+    for (const key of ['chats', 'feedback', 'notifications', 'knowledge', 'documents', 'plugins', 'backup', 'security']) {
         if (table[key]) continue;
         const ready = supported.has(key);
         table[key] = {
@@ -223,6 +223,9 @@ export function createAdapterHandler(options = {}) {
     const backupProvider = pickReadonlyProvider(services.backupProvider);
     // v0.22：安全只读（适配层先行）
     const securityProvider = pickReadonlyProvider(services.securityProvider);
+    // v0.24：详情只读（项目 / 智能体）与知识库文档列表（适配层先行）
+    const projectProvider = pickReadonlyProvider(services.projectProvider);
+    const agentProvider = pickReadonlyProvider(services.agentProvider);
     const feedbackCreateProvider = services.feedbackProvider && typeof services.feedbackProvider.create === 'function' ? services.feedbackProvider : null;
     // v0.17 附件上传 / 诊断导出（adapter-first）
     const feedbackAttachProvider = services.feedbackProvider && typeof services.feedbackProvider.attach === 'function' ? services.feedbackProvider : null;
@@ -285,6 +288,11 @@ export function createAdapterHandler(options = {}) {
         } else {
             unavailableReasons.set(key, 'NO_PROVIDER');
         }
+    }
+    if (knowledgeProvider && typeof knowledgeProvider.listDocuments === 'function') {
+        supported.add('documents');
+    } else {
+        unavailableReasons.set('documents', 'NO_PROVIDER');
     }
     if (modelSelectionProvider) {
         supported.add('model-selection');
@@ -731,6 +739,91 @@ export function createAdapterHandler(options = {}) {
         const normalized = normalizeKnowledgeDetail(raw);
         if (!normalized) return sendError(res, 404, 'NOT_FOUND', '知识库不存在');
         return send(res, 200, envelope(normalized, availability('ready', [], 'knowledgeProvider')));
+    };
+
+    // v0.24：知识库文档列表 / 项目详情 / 智能体详情（只读，适配层先行）
+    const normalizeKnowledgeDocuments = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const id = firstNonEmptyString(item.id, item.documentId, item.docId);
+            if (id === undefined) continue;
+            const one = { id };
+            const name = firstNonEmptyString(item.name, item.title);
+            if (name !== undefined) one.name = name;
+            if (typeof item.size === 'number' && Number.isFinite(item.size)) one.size = item.size;
+            const status = nonEmptyString(item.status);
+            if (status !== undefined) one.status = status;
+            items.push(one);
+        }
+        return { items };
+    };
+
+    const normalizeProjectDetail = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const id = firstNonEmptyString(raw.id, raw.projectId);
+        if (id === undefined) return null;
+        const one = { id };
+        const name = nonEmptyString(raw.name);
+        if (name !== undefined) one.name = name;
+        const status = nonEmptyString(raw.status);
+        if (status !== undefined) one.status = status;
+        const description = nonEmptyString(raw.description);
+        if (description !== undefined) one.description = description;
+        return one;
+    };
+
+    const normalizeAgentDetail = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const id = firstNonEmptyString(raw.id, raw.agentId);
+        if (id === undefined) return null;
+        const one = { id };
+        const name = nonEmptyString(raw.name);
+        if (name !== undefined) one.name = name;
+        const status = nonEmptyString(raw.status);
+        if (status !== undefined) one.status = status;
+        const model = firstNonEmptyString(raw.model, raw.modelId);
+        if (model !== undefined) one.model = model;
+        const currentTaskId = firstNonEmptyString(raw.currentTaskId, raw.taskId);
+        if (currentTaskId !== undefined) one.currentTaskId = currentTaskId;
+        return one;
+    };
+
+    const handleKnowledgeDocuments = async (res, scope, id) => {
+        if (scope !== 'read' && scope !== 'write') return sendError(res, 403, 'FORBIDDEN', '作用域不足');
+        if (!knowledgeProvider || typeof knowledgeProvider.listDocuments !== 'function') {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有知识库文档提供方', { reason: 'NO_PROVIDER' });
+        }
+        let raw;
+        try { raw = await knowledgeProvider.listDocuments(id); }
+        catch (error) { const c = error && error.code; if (c === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '知识库不存在'); return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取知识库文档失败', { reason: c || 'UPSTREAM_ERROR' }); }
+        const normalized = normalizeKnowledgeDocuments(raw);
+        if (!normalized) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '知识库文档提供方返回的数据不合法');
+        return send(res, 200, envelope(normalized, availability('ready', [], 'knowledgeProvider')));
+    };
+
+    const handleProjectDetail = async (res, scope, id) => {
+        if (scope !== 'read' && scope !== 'write') return sendError(res, 403, 'FORBIDDEN', '作用域不足');
+        if (!projectProvider) return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有项目详情提供方', { reason: 'NO_PROVIDER' });
+        let raw;
+        try { raw = await projectProvider.get(id); }
+        catch (error) { const c = error && error.code; if (c === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '项目不存在'); return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取项目详情失败', { reason: c || 'UPSTREAM_ERROR' }); }
+        const normalized = normalizeProjectDetail(raw);
+        if (!normalized) return sendError(res, 404, 'NOT_FOUND', '项目不存在');
+        return send(res, 200, envelope(normalized, availability('ready', [], 'projectProvider')));
+    };
+
+    const handleAgentDetail = async (res, scope, id) => {
+        if (scope !== 'read' && scope !== 'write') return sendError(res, 403, 'FORBIDDEN', '作用域不足');
+        if (!agentProvider) return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有智能体详情提供方', { reason: 'NO_PROVIDER' });
+        let raw;
+        try { raw = await agentProvider.get(id); }
+        catch (error) { const c = error && error.code; if (c === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '智能体不存在'); return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取智能体详情失败', { reason: c || 'UPSTREAM_ERROR' }); }
+        const normalized = normalizeAgentDetail(raw);
+        if (!normalized) return sendError(res, 404, 'NOT_FOUND', '智能体不存在');
+        return send(res, 200, envelope(normalized, availability('ready', [], 'agentProvider')));
     };
 
     const handleFeedbackAttach = async (req, res, scope) => {
@@ -2098,6 +2191,24 @@ export function createAdapterHandler(options = {}) {
             if (method === 'GET' && /^\/knowledge-bases\/[^/]+$/.test(path)) {
                 let kbid; try { kbid = decodeURIComponent(path.slice('/knowledge-bases/'.length)); } catch { return sendError(res, 400, 'VALIDATION_FAILED', '知识库 id 编码非法'); }
                 return handleKnowledgeDetail(res, scope, kbid);
+            }
+
+            // 4b-kb-docs) 知识库文档列表（v0.24，adapter-first）：GET /knowledge-bases/{id}/documents
+            if (method === 'GET' && /^\/knowledge-bases\/[^/]+\/documents$/.test(path)) {
+                let kbid; try { kbid = decodeURIComponent(path.slice('/knowledge-bases/'.length, -'/documents'.length)); } catch { return sendError(res, 400, 'VALIDATION_FAILED', '知识库 id 编码非法'); }
+                return handleKnowledgeDocuments(res, scope, kbid);
+            }
+
+            // 4b-pd) 项目详情（v0.24，adapter-first）：GET /projects/{id}
+            if (method === 'GET' && /^\/projects\/[^/]+$/.test(path)) {
+                let pid; try { pid = decodeURIComponent(path.slice('/projects/'.length)); } catch { return sendError(res, 400, 'VALIDATION_FAILED', '项目 id 编码非法'); }
+                return handleProjectDetail(res, scope, pid);
+            }
+
+            // 4b-ad) 智能体详情（v0.24，adapter-first）：GET /agents/{id}
+            if (method === 'GET' && /^\/agents\/[^/]+$/.test(path)) {
+                let aid; try { aid = decodeURIComponent(path.slice('/agents/'.length)); } catch { return sendError(res, 400, 'VALIDATION_FAILED', '智能体 id 编码非法'); }
+                return handleAgentDetail(res, scope, aid);
             }
 
             // 4c) 只读投影：记忆 / 人格 / 情绪 / 线路 / 模型 / 用量
