@@ -1,0 +1,11 @@
+# gitleaks 配置：只放行明确的测试夹具，不按目录整体放行 ——
+# 测试文件里同样可能有真密钥，路径级白名单会让它们被静默忽略。
+title = "AuraLink"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "幂等键等测试夹具（如 idem-approval-1）被 generic-api-key 规则误判"
+regexTarget = "secret"
+regexes = ['''idem-[a-z0-9]{1,32}''']
