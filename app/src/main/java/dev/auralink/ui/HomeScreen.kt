@@ -64,6 +64,7 @@ import dev.auralink.data.AgentInfo
 import dev.auralink.data.ProjectInfo
 import dev.auralink.data.MaintenanceInfo
 import dev.auralink.data.ThemeMode
+import dev.auralink.data.ChatInfo
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.Capability
@@ -164,7 +165,8 @@ fun HomeScreen(
     onRefreshAgents: () -> Unit = {},
     onRefreshProjects: () -> Unit = {},
     onRefreshMaintenance: () -> Unit = {},
-    onSetThemeMode: (ThemeMode) -> Unit = {}
+    onSetThemeMode: (ThemeMode) -> Unit = {},
+    onRefreshChats: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -308,7 +310,8 @@ fun HomeScreen(
                 onRefreshAgents = onRefreshAgents,
                 onRefreshProjects = onRefreshProjects,
                 onRefreshMaintenance = onRefreshMaintenance,
-                onSetThemeMode = onSetThemeMode
+                onSetThemeMode = onSetThemeMode,
+                onRefreshChats = onRefreshChats
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -373,7 +376,8 @@ private fun ConnectedContent(
     onRefreshAgents: () -> Unit,
     onRefreshProjects: () -> Unit,
     onRefreshMaintenance: () -> Unit,
-    onSetThemeMode: (ThemeMode) -> Unit
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onRefreshChats: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -453,12 +457,14 @@ private fun ConnectedContent(
                 is Route.Inbox -> InboxTab(
                     inbox = state.inbox,
                     approvals = state.approvals,
+                    chatsView = state.chatsView,
                     approvalUi = state.approvalUi,
                     filter = route.filter,
                     registry = registry,
                     connection = connection,
                     onRetryInbox = onRetryInbox,
                     onRetryApprovals = onRetryApprovals,
+                    onRefreshChats = onRefreshChats,
                     onToggleApproval = onToggleApproval,
                     onApprovalReasonChange = onApprovalReasonChange,
                     onRequestApprovalDecision = onRequestApprovalDecision,
@@ -766,12 +772,14 @@ private fun ExtensionRouteView(
 private fun InboxTab(
     inbox: LoadState<InboxPage>,
     approvals: LoadState<ApprovalPage>,
+    chatsView: LoadState<List<ChatInfo>>,
     approvalUi: ApprovalUi,
     filter: String?,
     registry: FeatureRegistry,
     connection: Connection.Connected?,
     onRetryInbox: () -> Unit,
     onRetryApprovals: () -> Unit,
+    onRefreshChats: () -> Unit,
     onToggleApproval: (String) -> Unit,
     onApprovalReasonChange: (String) -> Unit,
     onRequestApprovalDecision: (String, String, String, Int) -> Unit,
@@ -795,6 +803,30 @@ private fun InboxTab(
                         text = "待审批：" + (approvalCount?.toString() ?: "—") + " · 收件箱：" + (inboxCount?.toString() ?: "—"),
                         style = MaterialTheme.typography.bodyMedium
                     )
+                }
+            }
+        }
+        // v0.15 CHAT-001 简化：对话列表只读（来自 /chats，适配层先行）
+        if (activeFilter == null) {
+            item(key = "chats") {
+                SectionCard("对话（只读）") {
+                    when (val v = chatsView) {
+                        LoadState.Idle, LoadState.Loading -> Text("加载对话…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        is LoadState.Failed -> {
+                            Text(v.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = onRefreshChats) { Text("重试") }
+                        }
+                        is LoadState.Ready -> if (v.value.isEmpty()) {
+                            Text("暂无对话", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            v.value.forEach { c ->
+                                Text(
+                                    "· " + (c.title ?: c.id) + (c.unread?.takeIf { it > 0 }?.let { "（未读 " + it + "）" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

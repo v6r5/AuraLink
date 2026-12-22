@@ -35,6 +35,7 @@ import dev.auralink.data.AgentInfo
 import dev.auralink.data.ProjectInfo
 import dev.auralink.data.MaintenanceInfo
 import dev.auralink.data.ThemeMode
+import dev.auralink.data.ChatInfo
 import dev.auralink.data.ProviderInfo
 import dev.auralink.data.UsageInfo
 import dev.auralink.data.Persona
@@ -152,6 +153,8 @@ data class UiState(
     val localStorageBytes: Long? = null,
     /** v0.14 SET-002 外观：主题模式。 */
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** v0.15 对话只读投影（适配层先行）。 */
+    val chatsView: LoadState<List<ChatInfo>> = LoadState.Idle,
     /** v0.11.3 外部应用入口：状态只来自真实探测。 */
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
@@ -270,6 +273,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var projectsJob: Job? = null
     private var maintenanceJob: Job? = null
     private var storageJob: Job? = null
+    private var chatsJob: Job? = null
     private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
@@ -1633,6 +1637,31 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.15 对话列表只读投影：能力未就绪即显示原因，不发请求。 */
+    fun loadChats() {
+        val snapshot = _state.value
+        val connection = snapshot.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "chats", "对话")
+        if (gate != null) {
+            _state.update { it.copy(chatsView = LoadState.Failed(gate)) }
+            return
+        }
+        _state.update { it.copy(chatsView = LoadState.Loading) }
+        chatsJob?.cancel()
+        chatsJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchChats() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update {
+                it.copy(
+                    chatsView = when (result) {
+                        is ApiResult.Success -> LoadState.Ready(result.value)
+                        is ApiResult.Failure -> LoadState.Failed(result.displayMessage())
+                    }
+                )
+            }
+        }
+    }
+
     /** v0.14 SET-002 外观：切换主题（持久化 + 立即生效）。 */
     fun setThemeMode(mode: ThemeMode) {
         uiPrefs.setThemeMode(mode)
@@ -1803,6 +1832,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             0 -> {
                 if (snapshot.inbox is LoadState.Idle) loadInbox()
                 if (snapshot.approvals is LoadState.Idle) loadApprovals()
+                if (snapshot.chatsView is LoadState.Idle) loadChats()
             }
             1 -> if (snapshot.tasks is LoadState.Idle) loadTasks()
             // 「我的」上有宠物小屋卡片 / 记忆摘要，进入时懒加载只读投影（各请求一次）。
