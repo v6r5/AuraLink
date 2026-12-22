@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 增量（反馈细化 / 通知 / 引导 / 盘点，2026-12-22~23）
+- 反馈域续：FB-003 详情 UI（Dialog）；FB-004/005/006 上报入口（Bug/异常/需求建议 预填类型）；FB-008 类型筛选；FB-009 评论补充（POST /feedback/tickets/{id}/comments，adapter-first 全链）；FB-012 客户端统计
+- 通知域 NOTI-001 只读（/notifications 全链）+ NOTI-002 详情（点条目 Dialog）
+- 文档：`docs/SPEC-feedback-domain.md`、`docs/SPEC-feedback-v017-interfaces.md`、`docs/SPEC-feature-presets.md`、`docs/PROPOSAL-app-presets-all-on.md`、`docs/GUIDE-SYSTEM.md`、`docs/HOST-CAPABILITY-CHECKLIST.md`；`auralink-config.all-on.json`、`tools/memory-compare.sh`
+- 验证（2026-12-22T20:53Z）：契约 24/24、适配层 66/66、后端 66/66、JVM 182/182、`assembleDebug` OK
+- 阻塞：APPR-FB 审批（需审批域 resource=feedback）；SAF 文件选择器
+
 ### v0.17 反馈/工单域（规格 v4 新增，逐切片落地）
 - 规格：`docs/SPEC-feedback-domain.md`（19 页 + 用户 15 步 + 管理 14 步 + 6 审批规则）
 - **FB-001 反馈列表只读**：适配层 `/feedback/tickets`（feedbackProvider 注入+归一化+能力 adapter-first）；App「我的·反馈」卡（四态）
