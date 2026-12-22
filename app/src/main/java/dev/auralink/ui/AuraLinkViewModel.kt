@@ -34,6 +34,7 @@ import dev.auralink.data.ModelInfo
 import dev.auralink.data.AgentInfo
 import dev.auralink.data.ProjectInfo
 import dev.auralink.data.MaintenanceInfo
+import dev.auralink.data.ThemeMode
 import dev.auralink.data.ProviderInfo
 import dev.auralink.data.UsageInfo
 import dev.auralink.data.Persona
@@ -149,6 +150,8 @@ data class UiState(
     val maintenanceView: LoadState<MaintenanceInfo> = LoadState.Idle,
     /** v0.14 本地存储占用（cache+files+databases 合计，字节；null=未采集）。 */
     val localStorageBytes: Long? = null,
+    /** v0.14 SET-002 外观：主题模式。 */
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** v0.11.3 外部应用入口：状态只来自真实探测。 */
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
@@ -310,6 +313,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 )
             }
         }
+        _state.update { it.copy(themeMode = uiPrefs.themeMode()) }
     }
 
     /** 切换到另一台已保存的主机（v0.4 / G-20）：复用其地址与 token 后重新连接。 */
@@ -1627,6 +1631,12 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 )
             }
         }
+    }
+
+    /** v0.14 SET-002 外观：切换主题（持久化 + 立即生效）。 */
+    fun setThemeMode(mode: ThemeMode) {
+        uiPrefs.setThemeMode(mode)
+        _state.update { it.copy(themeMode = mode) }
     }
 
     /** v0.14 本地存储占用：cache/files/databases 合计（IO 计算，不阻塞主线程）。 */

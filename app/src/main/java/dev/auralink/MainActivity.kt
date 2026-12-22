@@ -27,9 +27,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AuraLinkTheme {
-                val viewModel: AuraLinkViewModel = viewModel()
-                val state by viewModel.state.collectAsState()
+            val viewModel: AuraLinkViewModel = viewModel()
+            val state by viewModel.state.collectAsState()
+            val dark = when (state.themeMode) {
+                dev.auralink.data.ThemeMode.LIGHT -> false
+                dev.auralink.data.ThemeMode.DARK -> true
+                dev.auralink.data.ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+            }
+            AuraLinkTheme(darkTheme = dark) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -120,7 +125,8 @@ class MainActivity : ComponentActivity() {
                             onParkRefresh = viewModel::refreshParkState,
                             onRefreshAgents = viewModel::loadAgents,
                             onRefreshProjects = viewModel::loadProjects,
-                            onRefreshMaintenance = viewModel::loadMaintenance
+                            onRefreshMaintenance = viewModel::loadMaintenance,
+                            onSetThemeMode = viewModel::setThemeMode
                             )
                         }
                     }

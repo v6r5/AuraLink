@@ -63,6 +63,7 @@ import dev.auralink.data.ParkState
 import dev.auralink.data.AgentInfo
 import dev.auralink.data.ProjectInfo
 import dev.auralink.data.MaintenanceInfo
+import dev.auralink.data.ThemeMode
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.Capability
@@ -162,7 +163,8 @@ fun HomeScreen(
     onParkRefresh: () -> Unit = {},
     onRefreshAgents: () -> Unit = {},
     onRefreshProjects: () -> Unit = {},
-    onRefreshMaintenance: () -> Unit = {}
+    onRefreshMaintenance: () -> Unit = {},
+    onSetThemeMode: (ThemeMode) -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -305,7 +307,8 @@ fun HomeScreen(
                 onParkRefresh = onParkRefresh,
                 onRefreshAgents = onRefreshAgents,
                 onRefreshProjects = onRefreshProjects,
-                onRefreshMaintenance = onRefreshMaintenance
+                onRefreshMaintenance = onRefreshMaintenance,
+                onSetThemeMode = onSetThemeMode
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -369,7 +372,8 @@ private fun ConnectedContent(
     onParkRefresh: () -> Unit,
     onRefreshAgents: () -> Unit,
     onRefreshProjects: () -> Unit,
-    onRefreshMaintenance: () -> Unit
+    onRefreshMaintenance: () -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -491,6 +495,7 @@ private fun ConnectedContent(
                     onRefreshProjects = onRefreshProjects,
                     maintenanceView = state.maintenanceView,
                     onRefreshMaintenance = onRefreshMaintenance,
+                    onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
                     localStorageBytes = state.localStorageBytes,
                     outboxPending = state.outboxPending,
@@ -1539,6 +1544,7 @@ private fun MineTab(
     onRefreshProjects: () -> Unit,
     maintenanceView: LoadState<MaintenanceInfo>,
     onRefreshMaintenance: () -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit,
     frontMode: FrontMode,
     localStorageBytes: Long?,
     outboxPending: Int,
@@ -1640,6 +1646,16 @@ private fun MineTab(
                 Button(onClick = onFlushOutbox) { Text("立即重发") }
             } else {
                 Text("无待发送操作", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        SectionCard("外观") {
+            Text("主题", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    OutlinedButton(onClick = { onSetThemeMode(mode) }) { Text(mode.label) }
+                }
             }
         }
 

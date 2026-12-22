@@ -15,6 +15,13 @@ enum class FrontMode(val key: String, val label: String) {
     HOST_WEB("hostweb", "DSH 原生 Web")
 }
 
+/** v0.14 SET-002 外观：主题模式（跟随系统/浅色/深色）。 */
+enum class ThemeMode(val key: String, val label: String) {
+    SYSTEM("system", "跟随系统"),
+    LIGHT("light", "浅色"),
+    DARK("dark", "深色")
+}
+
 /** 宽屏左右侧栏的折叠偏好（v0.10.1 双侧栏壳）；仅界面偏好，不存业务数据。 */
 data class SidebarPrefs(
     val leftCollapsed: Boolean = false,
@@ -61,6 +68,13 @@ class UiPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_MEDIUM_LEFT_EXPANDED, expanded).apply()
     }
 
+    fun themeMode(): ThemeMode =
+        ThemeMode.entries.firstOrNull { it.key == prefs.getString(KEY_THEME, null) } ?: ThemeMode.SYSTEM
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME, mode.key).apply()
+    }
+
     private companion object {
         const val KEY_MODE = "front_mode"
         const val KEY_BACKEND_URL = "backend_health_url"
@@ -68,5 +82,6 @@ class UiPrefs(context: Context) {
         const val KEY_LEFT_COLLAPSED = "sidebar_left_collapsed"
         const val KEY_RIGHT_COLLAPSED = "sidebar_right_collapsed"
         const val KEY_MEDIUM_LEFT_EXPANDED = "sidebar_medium_left_expanded"
+        const val KEY_THEME = "theme_mode"
     }
 }
