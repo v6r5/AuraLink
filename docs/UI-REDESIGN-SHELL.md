@@ -749,8 +749,8 @@ sealed interface FeatureEntry {
 #### 10.6.7 宠物皮肤 / 外观系统（含「大肥鱼」皮肤，2026-12-22 追加）
 
 > 用户补充「大肥鱼皮肤」，后续给出 GitHub 仓库。**已核实来源**：**https://github.com/savanna0425/llm-pet**（Sav 同学的 Codex 动画桌宠，2026-10-21 创建；42★；**仓库无统一开源许可证**，以 `NOTICE.md` 的使用条件为准）。
-> **授权与限制（必须遵守）**：美术形象来自 B 站 UP 主 **ZipZipPipe**（标注作者、**仅限非商业用途**）；DeepSeek 宠物基于 **上善** 的鲸鱼角色设定二次创作，遵循 **CC BY-NC-SA 4.0**（署名 ZipZipPipe 与 上善、非商业、相同方式共享）；同人桌宠，与模型公司无官方关联。AuraLink 许可证待定且分发自用/非商业前可用；若未来商用须移除或另行取得授权。
-> **资源格式**：`pets/<variant>/` 仅 `pet.json` + `spritesheet.webp`（无脚本、无安装器、无原始工程）；`pet.json` 字段 `id/displayName/description/spritesheetPath`；共 30 个版本（15 个模型 × 标准/Q 版），每个版本 9 种动作：待机、向右移动、向左移动、招手、跳跃、失败、等待、工作、审查。DeepSeek 版本为 `deepseek-standard`（蓝色大肥鱼·标准版，spritesheet 约 1.59MB）与 `deepseek-chibi`（Q 版）。
+> **授权与限制（必须遵守）**：美术形象来自 B 站 UP 主 **ZipZipPipe**（标注作者、**仅限非商业用途**）；DeepSeek 宠物基于 **上善** 的鲸鱼角色设定二次创作，遵循 **CC BY-NC-SA 4.0**（署名 ZipZipPipe 与 上善、非商业、相同方式共享）；同人桌宠，与模型公司无官方关联。AuraLink 许可证待定；**用户已确认（2026-12-22）按 llm-pet 接入 `deepseek-standard` + `deepseek-chibi` 皮肤**，在 App「关于/皮肤详情」展示署名与 CC BY-NC-SA 4.0；若未来商用须移除或另行取得授权。
+> **资源格式**：`pets/<variant>/` 仅 `pet.json` + `spritesheet.webp`（无脚本、无安装器、无原始工程）；`pet.json` 字段 `id/displayName/description/spritesheetPath`；共 30 个版本（15 个模型 × 标准/Q 版），每个版本 9 种动作：待机、向右移动、向左移动、招手、跳跃、失败、等待、工作、审查。DeepSeek 版本为 `deepseek-standard`（蓝色大肥鱼·标准版，spritesheet 约 1.59MB）与 `deepseek-chibi`（Q 版，约 0.75MB）；两张 spritesheet 均为 **1536×1872**（推测 8 列 × 9 行、帧 192×208，接入前需解析帧布局确认）。
 
 - **入口**：`/ext/pet/settings` →「外观 / 皮肤」；宠物小屋右上角「换装」快捷入口（长按/点击打开皮肤选择器）；选择后即时预览并写入本地偏好（`UiPrefs`，服务端如有能力则同步）。
 - **皮肤清单（首期）**：`default`（纯色/占位几何形，系统自带）→ `deepseek-standard`（大肥鱼标准版）与 `deepseek-chibi`（Q 版），直接沿用 llm-pet 目录 id → 后续扩展。

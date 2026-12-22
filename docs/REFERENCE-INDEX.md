@@ -82,7 +82,7 @@
 | E5 | 808疯狂冲浪：大肥鱼进阶养成指南！人格、记忆、思维可视化 | https://v.douyin.com/aWExnO1jYAM/ | 人格 / 记忆 / 思维 可视化 |
 | E6 | Ai：主流 AI 二创形象合集（claude / chatgpt…） | https://v.douyin.com/TgpRC3D6_4A/ | 主流 AI 二创形象合辑（参考素材方向） |
 | E7 | 总结对比（本次用户请求） | — | 要 AuraLink 与大肥鱼能力的对照结论（见 §6.1） |
-| E8 | Sav同学（图文）：谁不想养一只蓝色大肥鱼呢？我做了个开源的 code… | https://v.douyin.com/hBDddVH4TaQ/ | 对应 GitHub：**https://github.com/savanna0425/llm-pet**（Codex 动画桌宠，30 版本 = 15 模型 × 标准/Q，每题 9 动作；`pet.json` + `spritesheet.webp`；DeepSeek 版 `deepseek-standard` / `deepseek-chibi`；美术 ZipZipPipe，DeepSeek 素材 CC BY-NC-SA 4.0 非商业+署名，详见 NOTICE.md） |
+| E8 | Sav同学（图文）：谁不想养一只蓝色大肥鱼呢？我做了个开源的 code… | https://v.douyin.com/hBDddVH4TaQ/ | **用户已确认（2026-12-22）**：对应 GitHub：**https://github.com/savanna0425/llm-pet**（Codex 动画桌宠，30 版本 = 15 模型 × 标准/Q，每题 9 动作；`pet.json` + `spritesheet.webp`；DeepSeek 版 `deepseek-standard` / `deepseek-chibi`；美术 ZipZipPipe，DeepSeek 素材 CC BY-NC-SA 4.0 非商业+署名，详见 NOTICE.md） |
 
 ### 6.1 大肥鱼 vs AuraLink 对照（只基于标题/文案，不等于视频实际内容）
 

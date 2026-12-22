@@ -11,6 +11,12 @@
 | JUnit (仅测试) | 4.13.2 | EPL-1.0 | 单元测试 |
 | MockWebServer (仅测试) | 4.12.0 | Apache-2.0 | 网络单测 |
 
+## 桌宠素材（非代码）
+
+| 素材 | 来源 | 许可/条件 | 用途 |
+| --- | --- | --- | --- |
+| llm-pet（DeepSeek `deepseek-standard` / `deepseek-chibi` 皮肤） | https://github.com/savanna0425/llm-pet | **仓库无统一开源许可**；依 `NOTICE.md`：美术形象来自 B 站 UP 主 **ZipZipPipe**（须署名、仅限非商业）；DeepSeek 形象基于 **上善** 鲸鱼设定，遵循 **CC BY-NC-SA 4.0**（署名 ZipZipPipe 与上善、非商业、相同方式共享）；同人桌宠、与模型公司无官方关联 | 仅非商业；App 需在关于/皮肤详情展示署名与许可；引入前保留 NOTICE |
+
 ## 参考项目
 
 - tdsh（MIT）：只借鉴容器装配与自检习惯，本仓库暂未复用其代码。
