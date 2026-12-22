@@ -1737,6 +1737,13 @@ private fun MineTab(
         }
 
         SectionCard("知识库（只读）") {
+            (knowledgeView as? LoadState.Ready)?.value?.let { list ->
+                if (list.isNotEmpty()) {
+                    val docs = list.sumOf { it.documents ?: 0 }
+                    val chunks = list.sumOf { it.chunks ?: 0 }
+                    Text("共 " + list.size + " 个知识库 · 文档 " + docs + " · 切片 " + chunks, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             ReadOnlyRows("知识库", knowledgeView, onRefreshKnowledge, label = { k ->
                 (k.name ?: k.id) + (k.documents?.let { " · 文档 " + it } ?: "")
             })
