@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 增量4（文件域只读闭环 + 五版主题，2026-12-23）
+- **v0.25 文件域 FILE-001/002 只读闭环**（契约已有 `/files/list|content|raw`，未改契约）：
+  - 适配层 `GET /files/content`（root 白名单、无 read→503 NO_PROVIDER、404、归一化含 size）。`9034ece`
+  - `FileContent` DTO（content/truncated/encoding/size）+ `fetchFileContent` + 解析 + JVM 测。`a9452f4`
+  - VM `filesView`/`fileContent` + `loadFiles`/`loadFileContent`（门禁 files）。`6160434`
+  - 「我的·文件（只读）」卡：`meta.files.roots` 选根、无根置灰、列目录→内容 Dialog 四态、truncated 提示。`5bb9e99`
+- **v0.26 五版主题**（黑/白 + 高对比/品牌/纸质）：`Tokens.kt` 三套新语义色（键同构）+ `Theme.kt` `WbThemeStyle` 5 风格 + `UiPrefs.ThemeMode` 5 值 + 外观卡自动 6 按钮 + 状态栏/导航栏明暗适配；`tools/theme-contrast.mjs` 断言 5 版正文≥4.5/标题≥3 全 PASS；主题层外硬编码色 0。`4db4775`
+- 验证（2026-12-22T22:07Z）：契约 24/24、适配层 86/86、后端 66/66、JVM 201/201、assembleDebug OK
+- 阻塞（未做）：NOTI-003 通知设置（需 PUT + 契约，提案待批）、记忆写（ADR-0010 待批）、APPR-FB（需审批域 resource=feedback）、SAF 文件选择
+
 ### 增量3（插件/备份/安全只读 + 五档预设 + 契约 v1.1 并入 + 并行详情，2026-12-23）
 - **契约 v1.1 正式并入**：`host-adapter-contract.v1.json` 1.0→1.1，只增 +10 端点(57) +5 能力键(27)；契约测试随版更新（version/端点/能力键/creation 名单/版本头断言）。`3429c63`
 - **v0.20 插件列表只读 PLUGIN-001**：`/plugins`（adapter-first）+ HostApi + VM + 卡。`111c7b1`
