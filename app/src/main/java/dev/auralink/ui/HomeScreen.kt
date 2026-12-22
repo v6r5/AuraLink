@@ -1729,9 +1729,24 @@ private fun MineTab(
         }
 
         SectionCard("通知（只读）") {
+            var notifDetail by remember { mutableStateOf<NotificationItem?>(null) }
             ReadOnlyRows("通知", notificationsView, onRefreshNotifications, label = { n ->
                 (n.title ?: n.id) + (if (n.unread == true) " •" else "")
-            })
+            }, onItemClick = { n -> notifDetail = n })
+            notifDetail?.let { n ->
+                AlertDialog(
+                    onDismissRequest = { notifDetail = null },
+                    confirmButton = { TextButton(onClick = { notifDetail = null }) { Text("关闭") } },
+                    title = { Text("通知详情") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("标题：" + (n.title ?: n.id), style = MaterialTheme.typography.bodyMedium)
+                            Text("正文：" + (n.body ?: "—"), style = MaterialTheme.typography.bodySmall)
+                            Text("时间：" + (n.createdAt ?: "—"), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                )
+            }
         }
 
         SectionCard("语言与地区") {
