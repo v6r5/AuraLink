@@ -1778,7 +1778,11 @@ private fun MineTab(
             }
             Spacer(Modifier.height(8.dp))
             if (!composing) {
-                Button(onClick = { composing = true }) { Text("新建反馈") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { fType = "Bug"; composing = true }) { Text("Bug 上报") }
+                    OutlinedButton(onClick = { fType = "异常"; composing = true }) { Text("异常上报") }
+                    OutlinedButton(onClick = { fType = "建议"; composing = true }) { Text("需求建议") }
+                }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Bug", "异常", "建议").forEach { tp ->
