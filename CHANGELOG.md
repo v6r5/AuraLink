@@ -9,7 +9,7 @@
 - 派活支持两种方式：`DispatchMode.PLAIN`（v0.3 直接写目标）/ `STRUCTURED`（结构化目标书）；切换不丢已填内容，切到结构化时用 `compose` 重算 `goal`
 - `HostApi.dispatch(goal, idempotencyKey, title?)`：`title` 非空才写入请求体；适配层 `DISPATCH_FIELDS` 已受理（受理时用于重命名会话）
 - `DispatchDialogs`：顶部模式切换 chip、按 `SPECS` 泛化渲染七项输入（必填标红）、`n / 2000` 实时计数、issues 红字 / suggestions 灰字、二次确认按模式切换文案
-- 新增 `DispatchBriefTest` 12 条（JVM 136 → **148**；随后 v0.11.3 并行加入 `ParkAppsTest` 12 条，当前总计 **160**）
+- 新增 `DispatchBriefTest` 12 条（JVM 136 → **148**；v0.11.3 的 `ParkAppsTest` 12 条尚未并入本树，合入后为 160）
 - 文档：补 `docs/SPEC-v0.12.md`（本版先有代码后补规格，属补救欠账）；`README` / `STATUS` 同步
 - 修复：`DispatchBriefTest` 的「超限」用例只填四项（1300 余字）根本超不过 2000，改为七项填满（2100 字）
 

@@ -1,7 +1,8 @@
 # SPEC v0.12 — 派活「目标书」（目标七问）
 
 > 状态：**已实现**（2026-12-22）：P1 纯逻辑 `DispatchBrief` + P2 ViewModel 接线 + P3 结构化表单 UI
-> 验证：JVM **160/160**（含 `DispatchBriefTest` 12 条；另含随 v0.11.3 并行加入的 `ParkAppsTest` 12 条）、契约 29/29、适配层 35/35、后端 66/66；`assembleDebug` BUILD SUCCESSFUL
+> 验证：JVM **148/148**（含 `DispatchBriefTest` 12 条）、`contract-v1/tests/contract.test.mjs` **24/24**、清单校验 **15/15**、适配层 35/35、后端 66/66；`assembleDebug` BUILD SUCCESSFUL
+> 说明：v0.11.3（外部应用安装）尚未并入本树——其 `ParkAppsTest` 12 条与 29 条版契约测试未在此次统计内，待该功能合入后再更新。
 > 依据：方法来源 `khazix-skills/leader` 的「目标七问」；字段上限对齐适配层 `MAX_GOAL_CHARS = 2000`
 > 范围：**纯 App 侧**；契约与适配层协议面不变（目标书仍以 `goal` 纯文本提交）
 
@@ -64,7 +65,7 @@ App 只把**非空**段落按固定顺序拼成一段纯文本作为 `goal` 提�
 | AC-4 | 单字段按 `maxChars` 截断；未知 key 不抛异常 | `DispatchBriefTest`（1 条） | ✅ |
 | AC-5 | 标题取目的首行并截断 48；目的为空退化完成态，两者皆空为 null | `DispatchBriefTest`（2 条） | ✅ |
 | AC-6 | 缺反作弊/地界只给建议不阻塞；证据不可核对时给建议 | `DispatchBriefTest`（2 条） | ✅ |
-| AC-7 | 既有功能不回归：JVM **160/160**、契约 29/29、适配层 35/35、后端 66/66；`assembleDebug` 成功 | 构建日志（本文件头） | ✅ |
+| AC-7 | 既有功能不回归：JVM **148/148**、契约 24/24、清单 15/15、适配层 35/35、后端 66/66；`assembleDebug` 成功 | 构建日志（本文件头） | ✅ |
 | AC-8 | 真机：结构化表单在窄屏可滚动、必填标红、计数与超限提示、二次确认展示同一份文本 | 真机界面 | ⏳ 未验证（见 §6） |
 
 ## 6. 未验证 / 已知边界
