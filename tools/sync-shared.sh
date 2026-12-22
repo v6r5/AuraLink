@@ -38,8 +38,13 @@ case "$ACTION" in
         [ -d "$REPO" ] || { echo "源不存在：$REPO" >&2; exit 1; }
         [ -f "$REPO/settings.gradle.kts" ] || { echo "不是工程目录：$REPO" >&2; exit 1; }
         mkdir -p "$SHARED"
-        # 先清空镜像（避免残留旧文件），再整树复制
-        find "$SHARED" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+        # 先清空镜像（避免残留旧文件），再整树复制。
+        # 不用 find -exec rm -rf：目标由变量拼出，显式遍历更可控、便于审计。
+        shopt -s dotglob nullglob
+        for entry in "$SHARED"/*; do
+            rm -rf -- "$entry"
+        done
+        shopt -u dotglob nullglob
         tar "${EXCLUDES[@]}" -cf - -C "$REPO" . | tar -xf - -C "$SHARED"
         echo "已推送：$REPO → $SHARED"
         echo "文件数：$(find "$SHARED" -type f | wc -l)"

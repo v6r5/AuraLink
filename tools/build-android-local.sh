@@ -89,10 +89,24 @@ if [ -n "$SRC_DIR" ]; then
     echo "   源  : $SRC_DIR"
     echo "   构建: $BUILD_ROOT"
     if [ "${KEEP:-0}" != "1" ]; then
-        # 清掉旧源码（保留 build/ 以复用增量编译缓存）
-        find "$BUILD_ROOT" -mindepth 1 -maxdepth 1 \
-            ! -name build ! -name app ! -name .gradle -exec rm -rf {} + 2>/dev/null || true
-        find "$BUILD_ROOT/app" -mindepth 1 -maxdepth 1 ! -name build -exec rm -rf {} + 2>/dev/null || true
+        # 清掉旧源码（保留 build/ 以复用增量编译缓存）。
+        # 不用 find -exec rm -rf：目标路径由变量拼出，显式遍历更可控，也便于审计。
+        shopt -s dotglob nullglob
+        for entry in "$BUILD_ROOT"/*; do
+            case "$(basename "$entry")" in
+                build|app|.gradle) ;;
+                *) rm -rf -- "$entry" ;;
+            esac
+        done
+        if [ -d "$BUILD_ROOT/app" ]; then
+            for entry in "$BUILD_ROOT/app"/*; do
+                case "$(basename "$entry")" in
+                    build) ;;
+                    *) rm -rf -- "$entry" ;;
+                esac
+            done
+        fi
+        shopt -u dotglob nullglob
     fi
     tar --exclude=.gradle --exclude=build --exclude=.kotlin --exclude=.cxx \
         -cf - -C "$SRC_DIR" . | tar -xf - -C "$BUILD_ROOT"
