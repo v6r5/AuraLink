@@ -62,6 +62,7 @@ export function apply(ctx, config = {}) {
     const notificationsProvider = readInjected('notificationsProvider') || config.notificationsProvider;
     const notificationSettingsProvider = readInjected('notificationSettingsProvider') || config.notificationSettingsProvider;
     const memoryWriteProvider = readInjected('memoryWriteProvider') || config.memoryWriteProvider;
+    const memoryImportProvider = readInjected('memoryImportProvider') || config.memoryImportProvider;
     const knowledgeProvider = readInjected('knowledgeProvider') || config.knowledgeProvider;
     const pluginsProvider = readInjected('pluginsProvider') || config.pluginsProvider;
     const backupProvider = readInjected('backupProvider') || config.backupProvider;
@@ -97,6 +98,7 @@ export function apply(ctx, config = {}) {
             notificationsProvider,
             notificationSettingsProvider,
             memoryWriteProvider,
+            memoryImportProvider,
             knowledgeProvider,
             pluginsProvider,
             backupProvider,
