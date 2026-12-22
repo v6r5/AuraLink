@@ -86,3 +86,12 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 14 / 0.11.1-debu
 - **本轮全量验证**：契约 24/24、适配层 47/47、后端 66/66、JVM 167/167、`assembleDebug` 产物 `app-debug.apk` 11,387,197 B。
 - **阻塞/待拍板**：① 契约 minor v1.1（对话/通知/知识库等 D 类域，公共 API 面）需批准；② IA 3-Tab vs 规格 5-Tab（默认保留 3-Tab + 扩展）；③ 真机/模拟器未接（Shizuku 未起、白名单空），UI 仅编译验，像素未验。
 
+
+## 增量（2026-12-23 · 契约 v1.1 并入 + v0.20 插件）
+
+- **契约 v1.1 正式并入**：`contract-v1/host-adapter-contract.v1.json` 1.0→1.1，只增：+10 端点(57)、+5 能力键(chats/notifications/knowledge/feedback/diagnostics)；契约测试随版本更新（version/端点/能力键/写端点 creation/版本头断言）。回退：/tmp/contract-v1.0.backup.json + git。
+- **v0.20 插件列表只读 PLUGIN-001**：适配层 `/plugins`（adapter-first）；HostApi PluginInfo；VM pluginsView；「我的·插件（只读）」卡。
+- **本轮已落 App 域**：连接/多线路/写队列/审计/模型用量/宠物/记忆只读 + 反馈(FB-001..009,012) + 通知(NOTI-001/002) + 知识库(KB-001/002) + 插件(PLUGIN-001) + 对话只读 + 服务状态只读 + 智能体/项目只读 + 外观/语言/关于自检/离线队列/外部应用。
+- 全量验证（2026-12-22T21:21Z）：契约 24/24、适配层 71/71、后端 66/66、JVM 187/187、assembleDebug OK。
+- 待续（需再扩契约或 adapter-first）：安全/备份/通知设置/记忆写(需 ADR)/KB 文档/项目详情/智能体详情。
+
