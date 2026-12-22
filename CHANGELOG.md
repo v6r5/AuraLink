@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 增量2（知识库只读 / 通知详情 / 契约 v1.1 草约，2026-12-23）
+- **KB-001 知识库列表只读**：适配层 `/knowledge-bases`（knowledgeProvider+归一化+能力 adapter-first）；HostApi `KnowledgeBase`+fetch/parse；VM `knowledgeView`+`loadKnowledge`；「我的·知识库（只读）」卡 + 统计行。`faa1058` `1db6640`
+- **KB-002 知识库详情只读**：`GET /knowledge-bases/{id}`（NOT_FOUND→404）；`KnowledgeBaseDetail`+fetch/parse；VM `kbDetail`+`loadKnowledgeDetail`；知识库卡点条目→详情 Dialog。`ed171a0`
+- **NOTI-002 通知详情**：点条目 Dialog（标题/正文/时间）；通知卡未读计数。`fcaa2e6` `13de699`
+- **契约 v1.1 草约**：`contract-v1/host-adapter-contract.v1.1-draft.json`（只增 +10 端点 +5 能力键）+ 校验测试 4/4；**原冻结 1.0 未改**（基线仍 24/24），待拍板替换。`087e3b8`
+- 验证（2026-12-23）：契约 24/24（草约 4/4）、适配层 69/69、后端 66/66、JVM 185/185、`assembleDebug` OK
+
 ### 增量（反馈细化 / 通知 / 引导 / 盘点，2026-12-22~23）
 - 反馈域续：FB-003 详情 UI（Dialog）；FB-004/005/006 上报入口（Bug/异常/需求建议 预填类型）；FB-008 类型筛选；FB-009 评论补充（POST /feedback/tickets/{id}/comments，adapter-first 全链）；FB-012 客户端统计
 - 通知域 NOTI-001 只读（/notifications 全链）+ NOTI-002 详情（点条目 Dialog）
