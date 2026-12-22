@@ -29,7 +29,44 @@ object ParkApps {
 data class ParkAbi(val abi: String, val url: String, val size: Long, val sha256: String)
 
 /** 发布清单。 */
-data class ParkRelease(val version: String, val abis: Map<String, ParkAbi>)
+data class ParkRelease(val version: String, val abis: Map<String, ParkAbi>, val environment: ParkEnvironment? = null)
+
+/** 第二阶段产物：壳装完后自动下载的“环境”包；缺省表示宿主未提供（显式降级，不伪造）。 */
+data class ParkEnvironment(
+    val url: String,
+    val size: Long = 0L,
+    val sha256: String? = null,
+    val label: String? = null,
+    val note: String? = null
+)
+
+/** 详情页末段三选一（互斥；默认「立即使用」，不隐含基础版/完整版）。 */
+enum class ParkRootChoice(val key: String, val label: String) {
+    USE_NOW("use_now", "立即使用"),
+    BASIC("basic", "基础版：常用功能与插件"),
+    FULL("full", "完整版：全部功能");
+
+    companion object {
+        val DEFAULT = USE_NOW
+        fun byKey(key: String?): ParkRootChoice = entries.firstOrNull { it.key == key } ?: DEFAULT
+    }
+}
+
+/** 链路阶段：装壳 → 自动下载环境 → 就绪。 */
+enum class ParkBootstrapStage(val key: String, val label: String) {
+    SHELL("shell", "安装壳"),
+    ENVIRONMENT("environment", "下载环境"),
+    DONE("done", "就绪");
+
+    companion object {
+        /** 纯函数：壳未装 → SHELL；壳已装但环境未就绪 → ENVIRONMENT；否则 DONE。 */
+        fun of(shellInstalled: Boolean, environmentReady: Boolean): ParkBootstrapStage = when {
+            !shellInstalled -> SHELL
+            !environmentReady -> ENVIRONMENT
+            else -> DONE
+        }
+    }
+}
 
 /** 四态展示模型；状态只来自真实探测。 */
 sealed interface ParkState {
@@ -109,7 +146,21 @@ fun parseRelease(json: String): ParkRelease {
         abis[abi] = ParkAbi(abi = abi, url = url, size = size, sha256 = sha256)
     }
     if (abis.isEmpty()) throw ParkFailure.Detailed("UNKNOWN", "发布清单没有任何可用 ABI")
-    return ParkRelease(version = version, abis = abis)
+    // v1.3：环境阶段为可选项；缺省即「宿主未提供」，由 UI 显式降级（不伪造下载地址）。
+    val env = parseEnvironment(root.optJSONObject("environment"))
+    return ParkRelease(version = version, abis = abis, environment = env)
+}
+
+/** 解析可选环境阶段；字段别名回退，缺 url/size 视为未提供（返回 null，不抛）。 */
+internal fun parseEnvironment(json: JSONObject?): ParkEnvironment? {
+    if (json == null) return null
+    val url = json.optString("url", "").ifBlank { json.optString("downloadUrl", "") }
+    if (url.isBlank()) return null
+    val size = if (json.has("size") && !json.isNull("size")) json.optLong("size", 0L) else 0L
+    val sha256 = json.optString("sha256", "").ifBlank { json.optString("hash", "") }.takeIf { it.isNotBlank() }
+    val label = json.optString("label", "").ifBlank { json.optString("name", "") }.takeIf { it.isNotBlank() }
+    val note = json.optString("note", "").ifBlank { json.optString("description", "") }.takeIf { it.isNotBlank() }
+    return ParkEnvironment(url = url, size = size, sha256 = sha256, label = label, note = note)
 }
 
 /** 按设备 ABI 顺序取首个清单内发布物；全不支持 → UnsupportedAbi。 */
