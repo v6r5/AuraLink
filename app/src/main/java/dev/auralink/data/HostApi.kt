@@ -302,6 +302,16 @@ data class FeedbackTicket(
 
 data class FeedbackCreateResult(val id: String, val status: String? = null)
 
+data class FeedbackDetail(
+    val id: String,
+    val title: String? = null,
+    val type: String? = null,
+    val status: String? = null,
+    val severity: String? = null,
+    val description: String? = null,
+    val updatedAt: String? = null
+)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -480,6 +490,10 @@ class HostApi(
     /** v0.17 反馈/工单列表只读（能力 feedback；适配层先行）。 */
     fun fetchFeedbackTickets(): ApiResult<List<FeedbackTicket>> =
         get("$baseUrl$ADAPTER_PREFIX/feedback/tickets") { data, _ -> parseFeedbackTickets(data) }
+
+    /** v0.17 反馈详情只读（能力 feedback；适配层先行）。 */
+    fun fetchFeedbackDetail(id: String): ApiResult<FeedbackDetail> =
+        get("$baseUrl$ADAPTER_PREFIX/feedback/tickets/" + encodePathSegment(id)) { data, _ -> parseFeedbackDetail(data) }
 
     /** v0.17 新建反馈（写；需 Idempotency-Key；适配层先行）。 */
     fun submitFeedback(type: String, title: String, description: String, severity: String?, idempotencyKey: String): ApiResult<FeedbackCreateResult> {
@@ -1134,6 +1148,16 @@ internal fun parseFeedbackTickets(data: JSONObject): List<FeedbackTicket> {
         )
     }
 }
+
+internal fun parseFeedbackDetail(data: JSONObject): FeedbackDetail = FeedbackDetail(
+    id = data.firstString("id", "ticketId", "fbId"),
+    title = data.optString("title", "").takeIf { it.isNotBlank() },
+    type = data.optString("type", "").takeIf { it.isNotBlank() },
+    status = data.optString("status", "").takeIf { it.isNotBlank() },
+    severity = data.optString("severity", "").takeIf { it.isNotBlank() },
+    description = data.optString("description", "").takeIf { it.isNotBlank() },
+    updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
+)
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {
     val status = json.optString("status", "")

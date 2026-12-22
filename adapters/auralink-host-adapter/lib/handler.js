@@ -651,6 +651,42 @@ export function createAdapterHandler(options = {}) {
         return send(res, 201, payload);
     };
 
+    const normalizeFeedbackDetail = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const id = firstNonEmptyString(raw.id, raw.ticketId, raw.fbId);
+        if (id === undefined) return null;
+        const out = { id };
+        for (const k of ['title', 'type', 'status', 'severity', 'description']) {
+            const v = nonEmptyString(raw[k]);
+            if (v !== undefined) out[k] = v;
+        }
+        const updatedAt = iso(raw.updatedAt ?? raw.at);
+        if (updatedAt !== undefined) out.updatedAt = updatedAt;
+        return out;
+    };
+
+    const handleFeedbackDetail = async (res, scope, id) => {
+        if (scope !== 'read' && scope !== 'write') {
+            return sendError(res, 403, 'FORBIDDEN', '作用域不足');
+        }
+        if (!feedbackProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有反馈提供方', { reason: 'NO_PROVIDER' });
+        }
+        let raw;
+        try {
+            raw = await feedbackProvider.get(id);
+        } catch (error) {
+            const code = error && error.code;
+            if (code === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '反馈单不存在');
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取反馈详情失败', { reason: code || 'UPSTREAM_ERROR' });
+        }
+        const normalized = normalizeFeedbackDetail(raw);
+        if (!normalized) {
+            return sendError(res, 404, 'NOT_FOUND', '反馈单不存在');
+        }
+        return send(res, 200, envelope(normalized, availability('ready', [], 'feedbackProvider')));
+    };
+
     /**
      * 契约 minor 扩展：`POST /tasks/{id}/messages` —— 在既有会话里追加一条消息。
      * v1 契约未定义该端点；未接 sessionController 的宿主仍返回 503。
@@ -1770,6 +1806,14 @@ export function createAdapterHandler(options = {}) {
             }
             if (path === '/model-selection' && (method === 'GET' || method === 'PUT')) {
                 return handleModelSelection(req, res, scope, url);
+            }
+
+            // 4b-fb) 反馈详情（v0.17，adapter-first）：GET /feedback/tickets/{id}
+            if (method === 'GET' && /^\/feedback\/tickets\/[^/]+$/.test(path)) {
+                let fbId;
+                try { fbId = decodeURIComponent(path.slice('/feedback/tickets/'.length)); }
+                catch { return sendError(res, 400, 'VALIDATION_FAILED', '反馈单号编码非法'); }
+                return handleFeedbackDetail(res, scope, fbId);
             }
 
             // 4c) 只读投影：记忆 / 人格 / 情绪 / 线路 / 模型 / 用量
