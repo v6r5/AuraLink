@@ -245,6 +245,21 @@ data class ProjectInfo(
     val updatedAt: String? = null
 )
 
+/** 服务项（/maintenance.services）。 */
+data class MaintenanceService(
+    val name: String,
+    val status: String? = null,
+    val detail: String? = null
+)
+
+/** 只读运维投影（/maintenance → data{health, services, maintenance}）。 */
+data class MaintenanceInfo(
+    val health: String? = null,
+    val services: List<MaintenanceService> = emptyList(),
+    val backups: Int? = null,
+    val updatedAt: String? = null
+)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -405,6 +420,10 @@ class HostApi(
     /** v0.13 项目只读投影（能力 projects）。 */
     fun fetchProjects(): ApiResult<List<ProjectInfo>> =
         get("$baseUrl$ADAPTER_PREFIX/projects") { data, _ -> parseProjects(data) }
+
+    /** v0.13 只读运维投影（能力 maintenance）。 */
+    fun fetchMaintenance(): ApiResult<MaintenanceInfo> =
+        get("$baseUrl$ADAPTER_PREFIX/maintenance") { data, _ -> parseMaintenance(data) }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
     fun fetchEvents(cursor: String? = null, limit: Int? = null): ApiResult<EventPage> {
@@ -976,6 +995,25 @@ internal fun parseProjects(data: JSONObject): List<ProjectInfo> {
             updatedAt = obj.optString("updatedAt", "").takeIf { it.isNotBlank() }
         )
     }
+}
+
+internal fun parseMaintenance(data: JSONObject): MaintenanceInfo {
+    val services = data.optJSONArray("services")?.objects()?.mapNotNull { obj ->
+        val name = obj.firstString("name", "id")
+        if (name.isBlank()) return@mapNotNull null
+        MaintenanceService(
+            name = name,
+            status = obj.optString("status", "").takeIf { it.isNotBlank() },
+            detail = obj.optString("detail", "").takeIf { it.isNotBlank() }
+        )
+    } ?: emptyList()
+    val backups = if (data.has("backups") && !data.isNull("backups")) data.optInt("backups") else null
+    return MaintenanceInfo(
+        health = data.optString("health", "").takeIf { it.isNotBlank() },
+        services = services,
+        backups = backups,
+        updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
+    )
 }
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {

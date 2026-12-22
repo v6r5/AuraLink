@@ -119,7 +119,8 @@ class MainActivity : ComponentActivity() {
                             onParkUninstall = viewModel::uninstallPark,
                             onParkRefresh = viewModel::refreshParkState,
                             onRefreshAgents = viewModel::loadAgents,
-                            onRefreshProjects = viewModel::loadProjects
+                            onRefreshProjects = viewModel::loadProjects,
+                            onRefreshMaintenance = viewModel::loadMaintenance
                             )
                         }
                     }

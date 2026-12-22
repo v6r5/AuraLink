@@ -55,6 +55,7 @@ export function apply(ctx, config = {}) {
     // v0.13：智能体 / 项目只读投影
     const agentsProvider = readInjected('agentsProvider') || config.agentsProvider;
     const projectsProvider = readInjected('projectsProvider') || config.projectsProvider;
+    const maintenanceProvider = readInjected('maintenanceProvider') || config.maintenanceProvider;
 
     const handler = createAdapterHandler({
         hostId: config.hostId || 'dsh-local',
@@ -75,6 +76,7 @@ export function apply(ctx, config = {}) {
             modelSelectionProvider,
             agentsProvider,
             projectsProvider,
+            maintenanceProvider,
             // 写路径：派活 = 建会话 + 投提示词；停止 = 取消当前回合。
             sessionController: typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
         }

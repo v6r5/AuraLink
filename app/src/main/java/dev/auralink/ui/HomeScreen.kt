@@ -60,6 +60,7 @@ import dev.auralink.data.ParkApps
 import dev.auralink.data.ParkState
 import dev.auralink.data.AgentInfo
 import dev.auralink.data.ProjectInfo
+import dev.auralink.data.MaintenanceInfo
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.Capability
@@ -158,7 +159,8 @@ fun HomeScreen(
     onParkUninstall: () -> Unit = {},
     onParkRefresh: () -> Unit = {},
     onRefreshAgents: () -> Unit = {},
-    onRefreshProjects: () -> Unit = {}
+    onRefreshProjects: () -> Unit = {},
+    onRefreshMaintenance: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -300,7 +302,8 @@ fun HomeScreen(
                 onParkUninstall = onParkUninstall,
                 onParkRefresh = onParkRefresh,
                 onRefreshAgents = onRefreshAgents,
-                onRefreshProjects = onRefreshProjects
+                onRefreshProjects = onRefreshProjects,
+                onRefreshMaintenance = onRefreshMaintenance
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -363,7 +366,8 @@ private fun ConnectedContent(
     onParkUninstall: () -> Unit,
     onParkRefresh: () -> Unit,
     onRefreshAgents: () -> Unit,
-    onRefreshProjects: () -> Unit
+    onRefreshProjects: () -> Unit,
+    onRefreshMaintenance: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -483,6 +487,8 @@ private fun ConnectedContent(
                     projectsView = state.projectsView,
                     onRefreshAgents = onRefreshAgents,
                     onRefreshProjects = onRefreshProjects,
+                    maintenanceView = state.maintenanceView,
+                    onRefreshMaintenance = onRefreshMaintenance,
                     frontMode = state.frontMode,
                     outboxPending = state.outboxPending,
                     onFlushOutbox = onFlushOutbox,
@@ -1515,6 +1521,8 @@ private fun MineTab(
     projectsView: LoadState<List<ProjectInfo>>,
     onRefreshAgents: () -> Unit,
     onRefreshProjects: () -> Unit,
+    maintenanceView: LoadState<MaintenanceInfo>,
+    onRefreshMaintenance: () -> Unit,
     frontMode: FrontMode,
     outboxPending: Int,
     onFlushOutbox: () -> Unit,
@@ -1629,6 +1637,10 @@ private fun MineTab(
             ReadOnlyRows("项目", projectsView, onRefreshProjects) { project ->
                 (project.name ?: project.id) + (project.status?.let { " · $it" } ?: "")
             }
+        }
+
+        SectionCard("服务状态（只读）") {
+            MaintenanceRows(maintenanceView, onRefreshMaintenance)
         }
 
         SectionCard("模型与用量") {
@@ -2461,6 +2473,31 @@ private fun <T> ReadOnlyRows(
                 Text("无数据", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 view.value.forEach { Text("· " + label(it), style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }
+}
+
+/** v0.13 只读运维投影：health + services + backups，四态。 */
+@Composable
+private fun MaintenanceRows(view: LoadState<MaintenanceInfo>, onRetry: () -> Unit) {
+    when (view) {
+        LoadState.Idle -> Text("进入「我的」后加载", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LoadState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        is LoadState.Failed -> {
+            Text(view.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = onRetry) { Text("重试") }
+        }
+        is LoadState.Ready -> {
+            val info = view.value
+            if (info.health == null && info.services.isEmpty() && info.backups == null) {
+                Text("无数据", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                info.health?.let { Text("健康：" + it, style = MaterialTheme.typography.bodySmall) }
+                info.services.forEach { svc ->
+                    Text("· " + svc.name + (svc.status?.let { " · " + it } ?: "") + (svc.detail?.let { " · " + it } ?: ""), style = MaterialTheme.typography.bodySmall)
+                }
+                info.backups?.let { Text("备份：" + it + " 份", style = MaterialTheme.typography.bodySmall) }
             }
         }
     }

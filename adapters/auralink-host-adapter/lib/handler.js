@@ -193,6 +193,8 @@ export function createAdapterHandler(options = {}) {
     // v0.13：智能体 / 项目只读投影
     const agentsProvider = pickReadonlyProvider(services.agentsProvider);
     const projectsProvider = pickReadonlyProvider(services.projectsProvider);
+    // v0.13：只读监控面板
+    const maintenanceProvider = pickReadonlyProvider(services.maintenanceProvider);
     const modelSelectionProvider =
         services.modelSelectionProvider &&
         typeof services.modelSelectionProvider.get === 'function' &&
@@ -228,7 +230,8 @@ export function createAdapterHandler(options = {}) {
         ['models', modelsProvider],
         ['usage', usageProvider],
         ['agents', agentsProvider],
-        ['projects', projectsProvider]
+        ['projects', projectsProvider],
+        ['maintenance', maintenanceProvider]
     ]) {
         if (provider) {
             supported.add(key);
@@ -1171,6 +1174,45 @@ export function createAdapterHandler(options = {}) {
         return items.length > 0 ? { items } : null;
     };
 
+    const normalizeMaintenance = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const out = {};
+        const health =
+            nonEmptyString(raw.health) ??
+            (isPlainObject(raw.health) ? nonEmptyString(raw.health.status) : undefined);
+        if (health !== undefined) out.health = health;
+        const svcRaw = Array.isArray(raw.services)
+            ? raw.services
+            : isPlainObject(raw.services)
+                ? Object.entries(raw.services).map(([k, v]) =>
+                    isPlainObject(v) ? { name: k, ...v } : { name: k, status: String(v) })
+                : null;
+        if (svcRaw) {
+            const services = [];
+            for (const s of svcRaw) {
+                if (!isPlainObject(s)) continue;
+                const name = firstNonEmptyString(s.name, s.id);
+                if (name === undefined) continue;
+                const one = { name };
+                const status = nonEmptyString(s.status);
+                if (status !== undefined) one.status = status;
+                const detail = nonEmptyString(s.detail);
+                if (detail !== undefined) one.detail = detail;
+                services.push(one);
+            }
+            if (services.length > 0) out.services = services;
+        }
+        const maint = isPlainObject(raw.maintenance) ? raw.maintenance : null;
+        let backups;
+        if (maint && Array.isArray(maint.backups)) backups = maint.backups.length;
+        else if (Array.isArray(raw.backups)) backups = raw.backups.length;
+        else if (maint && typeof maint.backups === 'number') backups = maint.backups;
+        if (backups !== undefined) out.backups = backups;
+        const updatedAt = iso(raw.updatedAt ?? (maint ? maint.updatedAt : undefined));
+        if (updatedAt !== undefined) out.updatedAt = updatedAt;
+        return Object.keys(out).length > 0 ? out : null;
+    };
+
     const readonlyRoutes = [
         {
             path: '/memory',
@@ -1227,6 +1269,13 @@ export function createAdapterHandler(options = {}) {
             label: '项目',
             provider: projectsProvider,
             normalize: normalizeProjects
+        },
+        {
+            path: '/maintenance',
+            key: 'maintenance',
+            label: '运维',
+            provider: maintenanceProvider,
+            normalize: normalizeMaintenance
         }
     ];
 
