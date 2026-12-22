@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "features": { "autoScan": true, "prProposals": true, "autoFix": true },
+  "github": { "owner": "", "repo": "", "appId": "", "installationId": "" },
+  "limits": {
+    "maxAutoFiles": 10,
+    "maxOpenAiPr": 5,
+    "maxRetryCheck": 3,
+    "pollIntervalSeconds": 120
+  },
+  "protectedPaths": [".github/**", "deploy/**", "**/*.pem", "**/*.keystore"],
+  "logging": { "level": "info" }
+}
