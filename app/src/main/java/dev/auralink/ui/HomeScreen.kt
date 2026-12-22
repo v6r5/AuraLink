@@ -1728,11 +1728,21 @@ private fun MineTab(
             var fTitle by remember { mutableStateOf("") }
             var fDesc by remember { mutableStateOf("") }
             var detailDialogOpen by remember { mutableStateOf(false) }
+            var fFilter by remember { mutableStateOf("全部") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("全部", "Bug", "异常", "建议").forEach { tp ->
+                    OutlinedButton(onClick = { fFilter = tp }) { Text(if (fFilter == tp) "• " + tp else tp) }
+                }
+            }
+            val filteredView = when (val v = feedbackView) {
+                is LoadState.Ready -> LoadState.Ready(if (fFilter == "全部") v.value else v.value.filter { it.type == fFilter })
+                else -> feedbackView
+            }
             ReadOnlyRows(
                 "我的反馈",
-                feedbackView,
+                filteredView,
                 onRefreshFeedback,
-                { t -> (t.title ?: t.id) + (t.status?.let { " · " + it } ?: "") },
+                label = { t -> (t.title ?: t.id) + (t.status?.let { " · " + it } ?: "") },
                 onItemClick = { t ->
                     onOpenFeedbackDetail(t.id)
                     detailDialogOpen = true
