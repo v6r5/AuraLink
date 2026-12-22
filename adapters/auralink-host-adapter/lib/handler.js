@@ -214,6 +214,9 @@ export function createAdapterHandler(options = {}) {
     // v0.17：反馈/工单只读（适配层先行，待契约 v1.1 收编）
     const feedbackProvider = pickReadonlyProvider(services.feedbackProvider);
     const feedbackCreateProvider = services.feedbackProvider && typeof services.feedbackProvider.create === 'function' ? services.feedbackProvider : null;
+    // v0.17 附件上传 / 诊断导出（adapter-first）
+    const feedbackAttachProvider = services.feedbackProvider && typeof services.feedbackProvider.attach === 'function' ? services.feedbackProvider : null;
+    const diagnosticsProvider = services.diagnosticsProvider && typeof services.diagnosticsProvider.export === 'function' ? services.diagnosticsProvider : null;
     // v0.13 files：宿主声明允许根（供 App 知道可列哪些根；无则空数组，不伪造）
     const filesProvider = services.filesProvider && typeof services.filesProvider.list === 'function'
         ? services.filesProvider
@@ -685,6 +688,61 @@ export function createAdapterHandler(options = {}) {
             return sendError(res, 404, 'NOT_FOUND', '反馈单不存在');
         }
         return send(res, 200, envelope(normalized, availability('ready', [], 'feedbackProvider')));
+    };
+
+    const handleFeedbackAttach = async (req, res, scope) => {
+        if (rejectScope(res, scope)) return;
+        if (!feedbackAttachProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主未接入反馈附件提供方', { reason: 'NO_PROVIDER' });
+        }
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (error) { return sendError(res, 400, 'VALIDATION_FAILED', error.message, { reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY' }); }
+        const ticketId = typeof body.ticketId === 'string' ? body.ticketId.trim() : '';
+        const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
+        const size = typeof body.size === 'number' ? body.size : -1;
+        const sha256 = typeof body.sha256 === 'string' ? body.sha256.trim() : '';
+        if (!ticketId) return sendError(res, 400, 'VALIDATION_FAILED', 'ticketId 必填', { reason: 'TICKET_REQUIRED' });
+        if (!fileName) return sendError(res, 400, 'VALIDATION_FAILED', 'fileName 必填', { reason: 'FILE_NAME_REQUIRED' });
+        if (!(size > 0)) return sendError(res, 400, 'VALIDATION_FAILED', 'size 必须为正', { reason: 'SIZE_INVALID' });
+        if (sha256.length !== 64) return sendError(res, 400, 'VALIDATION_FAILED', 'sha256 必须 64 位', { reason: 'SHA256_INVALID' });
+        const fingerprint = fingerprintOf({ endpoint: 'POST /feedback/attachments', ticketId, fileName, size, sha256 });
+        if (replay(res, key, fingerprint)) return;
+        let created;
+        try { created = await feedbackAttachProvider.attach({ ticketId, fileName, size, sha256 }); }
+        catch (error) { return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '上传附件失败', { reason: (error && error.code) || 'UPSTREAM_ERROR' }); }
+        const attachmentId = created && firstNonEmptyString(created.attachmentId, created.id);
+        if (attachmentId === undefined) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '宿主未返回附件标识');
+        const payload = envelope({ attachmentId }, availability('ready', [], 'feedbackProvider'));
+        remember(key, fingerprint, 201, payload);
+        return send(res, 201, payload);
+    };
+
+    const handleDiagnosticsExport = async (req, res, scope) => {
+        if (rejectScope(res, scope)) return;
+        if (!diagnosticsProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主未接入诊断导出提供方', { reason: 'NO_PROVIDER' });
+        }
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (error) { return sendError(res, 400, 'VALIDATION_FAILED', error.message, { reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY' }); }
+        const expScope = typeof body.scope === 'string' ? body.scope.trim() : '';
+        if (!expScope) return sendError(res, 400, 'VALIDATION_FAILED', 'scope 必填', { reason: 'SCOPE_REQUIRED' });
+        const fingerprint = fingerprintOf({ endpoint: 'POST /diagnostics/export', scope: expScope });
+        if (replay(res, key, fingerprint)) return;
+        let created;
+        try { created = await diagnosticsProvider.export({ scope: expScope }); }
+        catch (error) { return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '导出诊断失败', { reason: (error && error.code) || 'UPSTREAM_ERROR' }); }
+        const exportId = created && firstNonEmptyString(created.exportId, created.id);
+        if (exportId === undefined) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '宿主未返回导出标识');
+        const status = nonEmptyString(created.status);
+        const payload = envelope({ exportId, ...(status !== undefined ? { status } : {}) }, availability('ready', [], 'diagnosticsProvider'));
+        remember(key, fingerprint, 201, payload);
+        return send(res, 201, payload);
     };
 
     /**
@@ -1751,6 +1809,12 @@ export function createAdapterHandler(options = {}) {
             // 4) 写路径（v0.3）：派活与任务动作
             if (method === 'POST' && path === '/feedback/tickets') {
                 return handleFeedbackCreate(req, res, scope);
+            }
+            if (method === 'POST' && path === '/feedback/attachments') {
+                return handleFeedbackAttach(req, res, scope);
+            }
+            if (method === 'POST' && path === '/diagnostics/export') {
+                return handleDiagnosticsExport(req, res, scope);
             }
             if (method === 'POST' && path === '/dispatch') {
                 return handleDispatch(req, res, scope);
