@@ -1334,6 +1334,61 @@ export function createAdapterHandler(options = {}) {
         }
     ];
 
+    const normalizeFiles = (raw) => {
+        if (!isPlainObject(raw)) return null;
+        const list = Array.isArray(raw.entries) ? raw.entries : null;
+        if (!list) return null;
+        const entries = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const name = firstNonEmptyString(item.name, item.path);
+            if (name === undefined) continue;
+            const one = { name };
+            const p = nonEmptyString(item.path);
+            if (p !== undefined) one.path = p;
+            const type = nonEmptyString(item.type);
+            if (type !== undefined) one.type = type;
+            if (typeof item.size === 'number' && Number.isFinite(item.size)) one.size = item.size;
+            const modifiedAt = iso(item.modifiedAt ?? item.updatedAt);
+            if (modifiedAt !== undefined) one.modifiedAt = modifiedAt;
+            entries.push(one);
+        }
+        const out = { entries };
+        const nextCursor = nonEmptyString(raw.nextCursor);
+        if (nextCursor !== undefined) out.nextCursor = nextCursor;
+        return out;
+    };
+
+    const handleFilesList = async (res, url, scope) => {
+        if (scope !== 'read' && scope !== 'write') {
+            return sendError(res, 403, 'FORBIDDEN', '作用域不足');
+        }
+        if (!filesProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主没有文件提供方', { reason: 'NO_PROVIDER' });
+        }
+        const root = url.searchParams.get('root');
+        const subPath = url.searchParams.get('path') || '';
+        if (!root) {
+            return sendError(res, 400, 'VALIDATION_FAILED', '缺少 root', { reason: 'INVALID_PATH' });
+        }
+        if (!filesRoots.includes(root)) {
+            return sendError(res, 403, 'FORBIDDEN', 'root 不在宿主声明允许根内', { reason: 'INVALID_PATH' });
+        }
+        let raw;
+        try {
+            raw = await filesProvider.list({ root, path: subPath });
+        } catch (error) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '读取文件列表失败', {
+                reason: (error && error.code) || 'UPSTREAM_ERROR'
+            });
+        }
+        const normalized = normalizeFiles(raw);
+        if (!normalized) {
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '文件提供方返回的数据不合法');
+        }
+        return send(res, 200, envelope(normalized, availability('ready', [], 'filesProvider')));
+    };
+
     const handleReadonlyProjection = async (res, route) => {
         if (!route.provider) {
             return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', `宿主没有${route.label}提供方`, {
@@ -1626,6 +1681,9 @@ export function createAdapterHandler(options = {}) {
             }
 
             // 4b-pre) 模型选择（v0.11.2）：GET 读 / PUT 写
+            if (method === 'GET' && path === '/files/list') {
+                return handleFilesList(res, url, scope);
+            }
             if (path === '/model-selection' && (method === 'GET' || method === 'PUT')) {
                 return handleModelSelection(req, res, scope, url);
             }

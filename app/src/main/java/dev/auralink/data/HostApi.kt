@@ -274,6 +274,21 @@ data class ChatInfo(
     val taskId: String? = null
 )
 
+// ---------- v0.13 文件列表只读（adapter-first） ----------
+
+data class FileEntry(
+    val name: String,
+    val path: String? = null,
+    val type: String? = null,
+    val size: Long? = null,
+    val modifiedAt: String? = null
+)
+
+data class FileListPage(
+    val entries: List<FileEntry>,
+    val nextCursor: String? = null
+)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -442,6 +457,12 @@ class HostApi(
     /** v0.15 对话列表只读投影（能力 chats；适配层先行，待契约 v1.1 收编）。 */
     fun fetchChats(): ApiResult<List<ChatInfo>> =
         get("$baseUrl$ADAPTER_PREFIX/chats") { data, _ -> parseChats(data) }
+
+    /** v0.13 文件列表只读（能力 files；root 必须是宿主声明允许根）。 */
+    fun fetchFiles(root: String, path: String = ""): ApiResult<FileListPage> {
+        val q = "root=" + encodeQuery(root) + "&path=" + encodeQuery(path)
+        return get("$baseUrl$ADAPTER_PREFIX/files/list?$q") { data, _ -> parseFiles(data) }
+    }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
     fun fetchEvents(cursor: String? = null, limit: Int? = null): ApiResult<EventPage> {
@@ -1049,6 +1070,24 @@ internal fun parseChats(data: JSONObject): List<ChatInfo> {
             taskId = obj.optString("taskId", "").takeIf { it.isNotBlank() }
         )
     }
+}
+
+internal fun parseFiles(data: JSONObject): FileListPage {
+    val entries = data.optJSONArray("entries")?.objects()?.mapNotNull { obj ->
+        val name = obj.firstString("name", "path")
+        if (name.isBlank()) return@mapNotNull null
+        FileEntry(
+            name = name,
+            path = obj.optString("path", "").takeIf { it.isNotBlank() },
+            type = obj.optString("type", "").takeIf { it.isNotBlank() },
+            size = if (obj.has("size") && !obj.isNull("size")) obj.optLong("size") else null,
+            modifiedAt = obj.optString("modifiedAt", "").takeIf { it.isNotBlank() }
+        )
+    } ?: emptyList()
+    return FileListPage(
+        entries = entries,
+        nextCursor = data.optString("nextCursor", "").takeIf { it.isNotBlank() && it != "null" }
+    )
 }
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {
