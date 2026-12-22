@@ -1,6 +1,6 @@
 {
   "contract": "host-adapter",
-  "version": "1.1",
+  "version": "1.2",
   "status": "frozen",
   "frozenAt": "2026-12-22",
   "decisionRefs": [
@@ -364,6 +364,14 @@
     },
     "diagnostics": {
       "label": "诊断导出",
+      "writable": true
+    },
+    "notification-settings": {
+      "label": "通知设置",
+      "writable": true
+    },
+    "memory-write": {
+      "label": "记忆写入",
       "writable": true
     }
   },
@@ -4227,7 +4235,462 @@
         "能力 agents unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（原因码取 §2.3）",
         "整体 unavailable，无部分降级"
       ]
+    },
+    {
+      "id": "notification-settings",
+      "group": "notification-settings",
+      "method": "GET",
+      "path": "/notification-settings",
+      "system": false,
+      "capability": "notification-settings",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "无",
+      "success": "200，data{categories:[{key,label,enabled}], dnd{enabled,startMinute,endMinute}, sound, vibration, lockscreen, version}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        },
+        {
+          "http": 503,
+          "code": "CAPABILITY_UNAVAILABLE",
+          "reason": "NO_PROVIDER",
+          "when": "宿主未注入对应 provider"
+        }
+      ],
+      "degradation": [
+        "能力 notification-settings unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER / NOT_INSTALLED）；写失败不本地假成功"
+      ]
+    },
+    {
+      "id": "notification-settings-put",
+      "group": "notification-settings",
+      "method": "PUT",
+      "path": "/notification-settings",
+      "system": false,
+      "capability": "notification-settings",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": true,
+      "request": "body{categories, dnd, sound, vibration, lockscreen, expectedVersion}；Idempotency-Key",
+      "success": "200，data{version}；版本不一致 409 VERSION_CONFLICT",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        },
+        {
+          "http": 409,
+          "code": "CONFLICT",
+          "when": "expectedVersion 与当前版本不一致"
+        },
+        {
+          "http": 503,
+          "code": "CAPABILITY_UNAVAILABLE",
+          "reason": "NO_PROVIDER",
+          "when": "宿主未注入对应 provider"
+        }
+      ],
+      "degradation": [
+        "能力 notification-settings unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER / NOT_INSTALLED）；写失败不本地假成功"
+      ]
+    },
+    {
+      "id": "memory-put",
+      "group": "memory-write",
+      "method": "PUT",
+      "path": "/memories/{id}",
+      "system": false,
+      "capability": "memory-write",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": true,
+      "request": "body{content, type?, tags?, expectedVersion}；Idempotency-Key",
+      "success": "200，data{id, version, updatedAt}；冲突 409 VERSION_CONFLICT",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        },
+        {
+          "http": 409,
+          "code": "CONFLICT",
+          "when": "expectedVersion 与当前版本不一致"
+        },
+        {
+          "http": 503,
+          "code": "CAPABILITY_UNAVAILABLE",
+          "reason": "NO_PROVIDER",
+          "when": "宿主未注入对应 provider"
+        }
+      ],
+      "degradation": [
+        "能力 memory-write unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER / NOT_INSTALLED）；写失败不本地假成功"
+      ]
+    },
+    {
+      "id": "memory-merge",
+      "group": "memory-write",
+      "method": "POST",
+      "path": "/memories/{id}/merge",
+      "system": false,
+      "capability": "memory-write",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": true,
+      "request": "body{absorbIds[], expectedVersion}；Idempotency-Key",
+      "success": "200，data{id, version, absorbed[]}；冲突 409",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        },
+        {
+          "http": 409,
+          "code": "CONFLICT",
+          "when": "expectedVersion 与当前版本不一致"
+        },
+        {
+          "http": 503,
+          "code": "CAPABILITY_UNAVAILABLE",
+          "reason": "NO_PROVIDER",
+          "when": "宿主未注入对应 provider"
+        }
+      ],
+      "degradation": [
+        "能力 memory-write unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER / NOT_INSTALLED）；写失败不本地假成功"
+      ]
+    },
+    {
+      "id": "memory-import",
+      "group": "memory-write",
+      "method": "POST",
+      "path": "/memories/import",
+      "system": false,
+      "capability": "memory-write",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": false,
+      "request": "body{records[], scope}；Idempotency-Key",
+      "success": "200，data{written, skipped[]}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        },
+        {
+          "http": 409,
+          "code": "CONFLICT",
+          "when": "expectedVersion 与当前版本不一致"
+        },
+        {
+          "http": 503,
+          "code": "CAPABILITY_UNAVAILABLE",
+          "reason": "NO_PROVIDER",
+          "when": "宿主未注入对应 provider"
+        }
+      ],
+      "degradation": [
+        "能力 memory-write unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER / NOT_INSTALLED）；写失败不本地假成功"
+      ]
+    },
+    {
+      "id": "memory-policies",
+      "group": "memory-write",
+      "method": "GET",
+      "path": "/memory-policies",
+      "system": false,
+      "capability": "memory-write",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "无",
+      "success": "200，data{policies:[{key,value}]}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        },
+        {
+          "http": 503,
+          "code": "CAPABILITY_UNAVAILABLE",
+          "reason": "NO_PROVIDER",
+          "when": "宿主未注入对应 provider"
+        }
+      ],
+      "degradation": [
+        "能力 memory-write unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER / NOT_INSTALLED）；写失败不本地假成功"
+      ]
+    },
+    {
+      "id": "memory-policies-put",
+      "group": "memory-write",
+      "method": "PUT",
+      "path": "/memory-policies",
+      "system": false,
+      "capability": "memory-write",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": true,
+      "request": "body{policies[], expectedVersion}；Idempotency-Key",
+      "success": "200，data{version}",
+      "failureStates": [
+        {
+          "http": 400,
+          "code": "VERSION_UNSUPPORTED",
+          "when": "X-Contract-Version 主版本与 /v1 不匹配",
+          "baseline": true
+        },
+        {
+          "http": 400,
+          "code": "VALIDATION_FAILED",
+          "when": "缺少/格式错误的 X-Contract-Version 或必填参数",
+          "baseline": true
+        },
+        {
+          "http": 401,
+          "code": "UNAUTHENTICATED",
+          "when": "缺少或无效 Bearer token",
+          "baseline": true
+        },
+        {
+          "http": 403,
+          "code": "FORBIDDEN",
+          "when": "token 作用域不足或路径越出允许根",
+          "baseline": true
+        },
+        {
+          "http": 429,
+          "code": "RATE_LIMITED",
+          "when": "超过宿主限流",
+          "baseline": true
+        },
+        {
+          "http": 500,
+          "code": "INTERNAL",
+          "when": "适配层内部错误",
+          "baseline": true
+        },
+        {
+          "http": 409,
+          "code": "CONFLICT",
+          "when": "expectedVersion 与当前版本不一致"
+        },
+        {
+          "http": 503,
+          "code": "CAPABILITY_UNAVAILABLE",
+          "reason": "NO_PROVIDER",
+          "when": "宿主未注入对应 provider"
+        }
+      ],
+      "degradation": [
+        "能力 memory-write unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER / NOT_INSTALLED）；写失败不本地假成功"
+      ]
     }
   ],
-  "additiveNotesV11": "v1.1 只增：新增 10 端点 + chats/notifications/knowledge/feedback/diagnostics 能力键；/meta 追加 files.roots。不改既有 47 端点与字段语义。"
+  "additiveNotesV11": "v1.1 只增：新增 10 端点 + chats/notifications/knowledge/feedback/diagnostics 能力键；/meta 追加 files.roots。不改既有 47 端点与字段语义。",
+  "additiveNotesV12": [
+    "v1.2 只增：notification-settings(GET/PUT)、memory-write(PUT/merge/import/policies GET/PUT) + 2 能力键"
+  ]
 }
