@@ -167,6 +167,27 @@ data class MemoryWriteResult(
     val updatedAt: String? = null
 )
 
+data class MemoryMergeResult(
+    val id: String,
+    val version: Int? = null,
+    val absorbed: List<String> = emptyList()
+)
+
+data class MemoryImportResult(
+    val written: Int = 0,
+    val skipped: List<String> = emptyList()
+)
+
+data class MemoryPolicySetting(
+    val key: String,
+    val value: String? = null
+)
+
+data class MemoryPolicies(
+    val policies: List<MemoryPolicySetting>,
+    val version: Int? = null
+)
+
 // ---------- v0.11 记忆 / 人格 / 情绪只读投影 ----------
 
 data class MemoryItem(
@@ -581,6 +602,48 @@ class HostApi(
             body = body,
             idempotencyKey = idempotencyKey
         ) { data, _ -> parseMemoryWriteResult(data) }
+    }
+
+    /** v1.2 记忆合并（写；Idempotency-Key + expectedVersion）。 */
+    fun mergeMemory(id: String, absorbIds: List<String>, expectedVersion: Int, idempotencyKey: String): ApiResult<MemoryMergeResult> {
+        val body = JSONObject().put("absorbIds", JSONArray(absorbIds)).put("expectedVersion", expectedVersion)
+        return post(
+            url = "$baseUrl$ADAPTER_PREFIX/memories/" + encodePathSegment(id) + "/merge",
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseMemoryMergeResult(data) }
+    }
+
+    /** v1.2 记忆导入（写；Idempotency-Key；无 expectedVersion）。 */
+    fun importMemories(contents: List<String>, scope: String?, idempotencyKey: String): ApiResult<MemoryImportResult> {
+        val records = JSONArray().apply { contents.forEach { c -> put(JSONObject().put("content", c)) } }
+        val body = JSONObject().put("records", records)
+        if (!scope.isNullOrBlank()) body.put("scope", scope)
+        return post(
+            url = "$baseUrl$ADAPTER_PREFIX/memories/import",
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseMemoryImportResult(data) }
+    }
+
+    /** v1.2 记忆策略读（能力 memory-write）。 */
+    fun fetchMemoryPolicies(): ApiResult<MemoryPolicies> =
+        get("$baseUrl$ADAPTER_PREFIX/memory-policies") { data, _ -> parseMemoryPolicies(data) }
+
+    /** v1.2 记忆策略写（Idempotency-Key + expectedVersion）。 */
+    fun saveMemoryPolicies(policies: List<MemoryPolicySetting>, expectedVersion: Int, idempotencyKey: String): ApiResult<MemoryPolicies> {
+        val arr = JSONArray()
+        policies.forEach { p ->
+            val o = JSONObject().put("key", p.key)
+            p.value?.let { o.put("value", it) }
+            arr.put(o)
+        }
+        val body = JSONObject().put("policies", arr).put("expectedVersion", expectedVersion)
+        return put(
+            url = "$baseUrl$ADAPTER_PREFIX/memory-policies",
+            body = body,
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> parseMemoryPolicies(data) }
     }
 
     fun fetchMemory(): ApiResult<MemoryPage> =
@@ -1246,6 +1309,30 @@ internal fun parseApprovals(data: JSONObject, availability: Availability): Appro
         )
     }
     return ApprovalPage(items = items, availability = availability)
+}
+
+internal fun parseMemoryMergeResult(data: JSONObject): MemoryMergeResult = MemoryMergeResult(
+    id = data.optString("id", ""),
+    version = if (data.has("version") && !data.isNull("version")) data.optInt("version") else null,
+    absorbed = data.optJSONArray("absorbed")?.stringList() ?: emptyList()
+)
+
+internal fun parseMemoryImportResult(data: JSONObject): MemoryImportResult = MemoryImportResult(
+    written = if (data.has("written") && !data.isNull("written")) data.optInt("written", 0) else 0,
+    skipped = data.optJSONArray("skipped")?.stringList() ?: emptyList()
+)
+
+internal fun parseMemoryPolicies(data: JSONObject): MemoryPolicies {
+    val arr = data.optJSONArray("policies")
+    val list = buildList {
+        if (arr != null) for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val key = o.optString("key", "").ifBlank { o.optString("name", "") }
+            if (key.isBlank()) continue
+            add(MemoryPolicySetting(key = key, value = o.optString("value", "").takeIf { it.isNotBlank() }))
+        }
+    }
+    return MemoryPolicies(policies = list, version = if (data.has("version") && !data.isNull("version")) data.optInt("version") else null)
 }
 
 internal fun parseMemoryWriteResult(data: JSONObject): MemoryWriteResult = MemoryWriteResult(
