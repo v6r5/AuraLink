@@ -403,7 +403,9 @@ internal fun MemoryRouteView(
     onImportMemories: (String) -> Unit = {},
     importMessage: String? = null,
     policiesView: LoadState<MemoryPolicies> = LoadState.Idle,
-    onLoadPolicies: () -> Unit = {}
+    onLoadPolicies: () -> Unit = {},
+    onSavePolicies: (String) -> Unit = {},
+    policySaveMessage: String? = null
 ) {
     val context = LocalContext.current
     var kindFilter by remember { mutableStateOf<String?>(null) }
@@ -440,6 +442,17 @@ internal fun MemoryRouteView(
                     else pv.value.policies.forEach { p -> Text("· " + p.key + " = " + (p.value ?: "—"), style = MaterialTheme.typography.labelSmall) }
                 }
             }
+            var policyText by remember { mutableStateOf("") }
+            androidx.compose.material3.OutlinedTextField(
+                value = policyText,
+                onValueChange = { policyText = it },
+                label = { Text("策略 key=value，每行一条") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row {
+                TextButton(onClick = { onSavePolicies(policyText); policyText = "" }) { Text("保存策略") }
+            }
+            policySaveMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
 
         SectionCard("记忆（全局只读投影）") {

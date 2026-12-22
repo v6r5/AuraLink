@@ -214,6 +214,7 @@ fun HomeScreen(
     onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> },
     onImportMemories: (String) -> Unit = {},
     onLoadMemoryPolicies: () -> Unit = {},
+    onSaveMemoryPolicies: (String) -> Unit = {},
     notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
     notifSaveMessage: String? = null,
     onLoadNotifSettings: () -> Unit = {},
@@ -389,7 +390,8 @@ fun HomeScreen(
                 onChooseParkRoot = onChooseParkRoot,
                 onUpdateMemory = onUpdateMemory,
                 onImportMemories = onImportMemories,
-                onLoadMemoryPolicies = onLoadMemoryPolicies
+                onLoadMemoryPolicies = onLoadMemoryPolicies,
+                onSaveMemoryPolicies = onSaveMemoryPolicies
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -479,6 +481,7 @@ private fun ConnectedContent(
     onUpdateMemory: (MemoryItem, String) -> Unit,
     onImportMemories: (String) -> Unit,
     onLoadMemoryPolicies: () -> Unit,
+    onSaveMemoryPolicies: (String) -> Unit,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -852,7 +855,8 @@ private fun ExtensionRouteView(
     onRefreshMemory: () -> Unit,
     onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> },
     onImportMemories: (String) -> Unit = {},
-    onLoadMemoryPolicies: () -> Unit = {}
+    onLoadMemoryPolicies: () -> Unit = {},
+    onSaveMemoryPolicies: (String) -> Unit = {}
 ) {
     when (val resolution = registry.resolve(route, capabilityStatusMap(connection))) {
         is RouteResolution.Extension -> when (resolution.module.id) {
@@ -874,7 +878,9 @@ private fun ExtensionRouteView(
                 onImportMemories = onImportMemories,
                 importMessage = state.memoryImportMessage,
                 policiesView = state.memoryPoliciesView,
-                onLoadPolicies = onLoadMemoryPolicies
+                onLoadPolicies = onLoadMemoryPolicies,
+                onSavePolicies = onSaveMemoryPolicies,
+                policySaveMessage = state.memoryPolicySaveMessage
             )
 
             else -> Column(

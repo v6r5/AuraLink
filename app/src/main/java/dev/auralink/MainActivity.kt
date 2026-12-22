@@ -160,6 +160,7 @@ class MainActivity : ComponentActivity() {
                             onUpdateMemory = { item, text -> viewModel.updateMemory(item.id, text, item.version ?: 0) },
                             onImportMemories = viewModel::importMemories,
                             onLoadMemoryPolicies = viewModel::loadMemoryPolicies,
+                            onSaveMemoryPolicies = viewModel::saveMemoryPolicies,
                             onLoadNotifSettings = viewModel::loadNotificationSettings,
                             onSaveNotifSettings = viewModel::saveNotificationSettings
                             )

@@ -51,6 +51,7 @@ import dev.auralink.data.SecurityItem
 import dev.auralink.data.LibraryItem
 import dev.auralink.data.NotificationSettings
 import dev.auralink.data.MemoryPolicies
+import dev.auralink.data.MemoryPolicySetting
 import dev.auralink.data.FeaturePreset
 import dev.auralink.data.FeatureCatalog
 import dev.auralink.data.FeedbackDetail
@@ -164,6 +165,7 @@ data class UiState(
     /** v1.2 记忆导入回执与策略投影。 */
     val memoryImportMessage: String? = null,
     val memoryPoliciesView: LoadState<MemoryPolicies> = LoadState.Idle,
+    val memoryPolicySaveMessage: String? = null,
     val persona: LoadState<Persona> = LoadState.Idle,
     val emotion: LoadState<Emotion> = LoadState.Idle,
     /** v0.11.2 模型与用量只读投影。 */
@@ -1614,6 +1616,29 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchMemoryPolicies() }
             if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
             _state.update { it.copy(memoryPoliciesView = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
+    /** v1.2 记忆策略写：key=value 每行一条，幂等键 + expectedVersion。 */
+    fun saveMemoryPolicies(text: String) {
+        val policies = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { line ->
+            val k = line.substringBefore("=").trim()
+            if (k.isEmpty()) null else MemoryPolicySetting(key = k, value = line.substringAfter("=", "").trim().takeIf { it.isNotEmpty() })
+        }
+        if (policies.isEmpty()) { _state.update { it.copy(memoryPolicySaveMessage = "策略内容不能为空") }; return }
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "memory-write", "记忆写入")
+        if (gate != null) { _state.update { it.copy(memoryPolicySaveMessage = gate) }; return }
+        val expected = (_state.value.memoryPoliciesView as? LoadState.Ready)?.value?.version ?: 0
+        val idemKey = newIdempotencyKey("mempolicy")
+        _state.update { it.copy(memoryPolicySaveMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).saveMemoryPolicies(policies, expected, idemKey) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(memoryPoliciesView = LoadState.Ready(result.value), memoryPolicySaveMessage = "已保存（v" + (result.value.version?.toString() ?: "?") + "）") }
+                is ApiResult.Failure -> _state.update { it.copy(memoryPolicySaveMessage = result.displayMessage()) }
+            }
         }
     }
 
