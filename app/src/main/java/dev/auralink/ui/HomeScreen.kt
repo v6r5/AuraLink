@@ -33,6 +33,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -60,6 +61,8 @@ import dev.auralink.data.HostLine
 import dev.auralink.data.HostLines
 import dev.auralink.data.HostProfile
 import dev.auralink.data.ParkApps
+import dev.auralink.data.ParkBootstrapStage
+import dev.auralink.data.ParkRootChoice
 import dev.auralink.data.ParkState
 import dev.auralink.data.AgentInfo
 import dev.auralink.data.ProjectInfo
@@ -206,6 +209,7 @@ fun HomeScreen(
     onLoadFiles: (String, String) -> Unit = { _, _ -> },
     onLoadFileContent: (String, String) -> Unit = { _, _ -> },
     onRefreshLibrary: () -> Unit = {},
+    onChooseParkRoot: (ParkRootChoice) -> Unit = {},
     notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
     notifSaveMessage: String? = null,
     onLoadNotifSettings: () -> Unit = {},
@@ -377,7 +381,8 @@ fun HomeScreen(
                 onToggleFeature = onToggleFeature,
                 onLoadFiles = onLoadFiles,
                 onLoadFileContent = onLoadFileContent,
-                onRefreshLibrary = onRefreshLibrary
+                onRefreshLibrary = onRefreshLibrary,
+                onChooseParkRoot = onChooseParkRoot
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -463,6 +468,7 @@ private fun ConnectedContent(
     onLoadFiles: (String, String) -> Unit,
     onLoadFileContent: (String, String) -> Unit,
     onRefreshLibrary: () -> Unit,
+    onChooseParkRoot: (ParkRootChoice) -> Unit,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -632,6 +638,11 @@ private fun ConnectedContent(
                     onLoadFileContent = onLoadFileContent,
                     libraryView = state.libraryView,
                     onRefreshLibrary = onRefreshLibrary,
+                    parkStage = state.parkStage,
+                    parkEnvReady = state.parkEnvReady,
+                    parkEnvProgress = state.parkEnvProgress,
+                    parkRootChoice = state.parkRootChoice,
+                    onChooseParkRoot = onChooseParkRoot,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1739,6 +1750,11 @@ private fun MineTab(
     onLoadFileContent: (String, String) -> Unit,
     libraryView: LoadState<List<LibraryItem>>,
     onRefreshLibrary: () -> Unit,
+    parkStage: ParkBootstrapStage,
+    parkEnvReady: Boolean,
+    parkEnvProgress: Int,
+    parkRootChoice: ParkRootChoice,
+    onChooseParkRoot: (ParkRootChoice) -> Unit,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -2205,7 +2221,12 @@ private fun MineTab(
                 onInstall = onParkInstall,
                 onOpen = onParkOpen,
                 onUninstall = onParkUninstall,
-                onRefresh = onParkRefresh
+                onRefresh = onParkRefresh,
+                stage = parkStage,
+                environmentReady = parkEnvReady,
+                environmentProgress = parkEnvProgress,
+                rootChoice = parkRootChoice,
+                onChooseRoot = onChooseParkRoot
             )
         }
 
@@ -3028,7 +3049,12 @@ internal fun ParkInline(
     onInstall: () -> Unit,
     onOpen: () -> Unit,
     onUninstall: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    stage: ParkBootstrapStage = ParkBootstrapStage.SHELL,
+    environmentReady: Boolean = false,
+    environmentProgress: Int = 0,
+    rootChoice: ParkRootChoice = ParkRootChoice.DEFAULT,
+    onChooseRoot: (ParkRootChoice) -> Unit = {}
 ) {
     Text(
         text = state.describe(),
@@ -3049,6 +3075,31 @@ internal fun ParkInline(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+    // v1.3 使用流程分段：装壳 → 自动下载环境 → 确认使用方式
+    Text(
+        text = (if (state is ParkState.Installed || state is ParkState.Installing) "✓ " else "○ ") + "1 安装壳（仅空壳）",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Text(
+        text = (if (environmentReady) "✓ " else "○ ") + "2 自动下载环境" + (if (stage == ParkBootstrapStage.ENVIRONMENT && environmentProgress in 1..99) " " + environmentProgress + "%" else ""),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    if (stage == ParkBootstrapStage.ENVIRONMENT && !environmentReady && state is ParkState.Installed) {
+        Text("环境未就绪：宿主未提供 environment 或下载失败，已显式降级", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+    }
+    ParkRootChoice.entries.forEach { choice ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = rootChoice == choice, onClick = { onChooseRoot(choice) })
+            Text(choice.label, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    Text(
+        text = "三选一互斥；「立即使用」不含基础版或完整版内容。默认「立即使用」。",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
     Spacer(Modifier.height(8.dp))
     when (state) {
         is ParkState.Installed -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

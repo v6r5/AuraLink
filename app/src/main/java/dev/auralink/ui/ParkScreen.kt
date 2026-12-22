@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -26,7 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.ParkApps
+import dev.auralink.data.ParkBootstrapStage
 import dev.auralink.data.ParkFailure
+import dev.auralink.data.ParkRootChoice
 import dev.auralink.data.ParkState
 
 /**
@@ -41,7 +44,12 @@ fun ParkScreen(
     onInstall: () -> Unit,
     onOpen: () -> Unit,
     onUninstall: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    stage: ParkBootstrapStage = ParkBootstrapStage.SHELL,
+    environmentReady: Boolean = false,
+    environmentProgress: Int = 0,
+    rootChoice: ParkRootChoice = ParkRootChoice.DEFAULT,
+    onChooseRoot: (ParkRootChoice) -> Unit = {}
 ) {
     var confirmUninstall by remember { mutableStateOf(false) }
 
@@ -100,6 +108,43 @@ fun ParkScreen(
                     enabled = !busy && hasManifest
                 ) { Text(if (hasManifest) "安装" else "未配置清单") }
             }
+        }
+
+        SectionCard("使用流程") {
+            val steps = listOf(
+                ParkBootstrapStage.SHELL to "安装壳（仅空壳，不含运行环境）",
+                ParkBootstrapStage.ENVIRONMENT to "自动下载环境",
+                ParkBootstrapStage.DONE to "确认使用方式"
+            )
+            steps.forEach { (step, label) ->
+                val reached = when (step) {
+                    ParkBootstrapStage.SHELL -> true
+                    ParkBootstrapStage.ENVIRONMENT -> stage != ParkBootstrapStage.SHELL || environmentReady
+                    ParkBootstrapStage.DONE -> environmentReady
+                }
+                Text(
+                    text = (if (reached) "✓ " else "○ ") + label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (reached) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (stage == ParkBootstrapStage.ENVIRONMENT && environmentProgress in 1..99) {
+                Text("环境下载 " + environmentProgress + "%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        SectionCard("确认") {
+            ParkRootChoice.entries.forEach { choice ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = rootChoice == choice, onClick = { onChooseRoot(choice) })
+                    Text(choice.label, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Text(
+                text = "三选一互斥：立即使用不包含基础版或完整版的功能与插件。默认「立即使用」。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         SectionCard("说明") {

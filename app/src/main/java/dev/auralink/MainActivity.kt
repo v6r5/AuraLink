@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
                             onLoadFiles = viewModel::loadFiles,
                             onLoadFileContent = viewModel::loadFileContent,
                             onRefreshLibrary = viewModel::loadLibrary,
+                            onChooseParkRoot = viewModel::chooseParkRoot,
                             onLoadNotifSettings = viewModel::loadNotificationSettings,
                             onSaveNotifSettings = viewModel::saveNotificationSettings
                             )

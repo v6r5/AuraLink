@@ -101,6 +101,51 @@ class ParkInstaller(private val appContext: Context) {
         return target
     }
 
+    /**
+     * 环境包下载（第二阶段）：URL 白名单、空间预检、可选 SHA-256 校验。
+     * 失败删文件并抛 ParkFailure；不伪造成功。
+     */
+    fun downloadEnvironment(context: Context, env: ParkEnvironment, onProgress: (Int) -> Unit): File {
+        if (!isAllowedUrl(env.url)) throw ParkFailure.SourceNotAllowed
+        val dir = File(context.cacheDir, "park").apply { mkdirs() }
+        val target = File(dir, "env-" + apkFileName(env.url))
+        val available = try { StatFs(dir.path).availableBytes } catch (error: Exception) { -1L }
+        if (available >= 0L && env.size > 0L && !storageOk(available, env.size)) throw ParkFailure.InsufficientStorage
+        if (target.exists()) target.delete()
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            val request = Request.Builder().url(env.url).get().build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw ParkFailure.Detailed("INSTALL_FAILED", "环境包 HTTP " + response.code)
+                val body = response.body ?: throw ParkFailure.Detailed("INSTALL_FAILED", "环境包响应为空")
+                val total = if (body.contentLength() > 0L) body.contentLength() else env.size
+                body.byteStream().use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var written = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            written += read
+                            if (total > 0L) onProgress(((written * 100) / total).toInt().coerceIn(0, 100))
+                        }
+                        output.flush()
+                    }
+                }
+            }
+        } catch (error: ParkFailure) { target.delete(); throw error }
+        catch (error: Exception) { target.delete(); throw ParkFailure.Detailed("INSTALL_FAILED", error.message ?: "环境下载失败") }
+        val expected = env.sha256
+        if (!expected.isNullOrBlank()) {
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!verifySha256(expected, actual)) { target.delete(); throw ParkFailure.ChecksumMismatch }
+        }
+        onProgress(100)
+        return target
+    }
+
     /** 已安装则按包名拉起；未安装返回 false，不抛。 */
     fun launch(context: Context = appContext): Boolean {
         val intent = context.packageManager.getLaunchIntentForPackage(ParkApps.PACKAGE) ?: return false

@@ -60,6 +60,8 @@ import dev.auralink.data.ParkApps
 import dev.auralink.data.ParkFailure
 import dev.auralink.data.ParkInstaller
 import dev.auralink.data.ParkState
+import dev.auralink.data.ParkBootstrapStage
+import dev.auralink.data.ParkRootChoice
 import dev.auralink.data.chooseAbi
 import dev.auralink.data.PetPrefs
 import dev.auralink.data.PetSkinCatalog
@@ -217,6 +219,11 @@ data class UiState(
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
     val parkMessage: String? = null,
+    /** v1.3 壳→环境→详情页→三选一。 */
+    val parkStage: ParkBootstrapStage = ParkBootstrapStage.SHELL,
+    val parkEnvReady: Boolean = false,
+    val parkEnvProgress: Int = 0,
+    val parkRootChoice: ParkRootChoice = ParkRootChoice.DEFAULT,
     /** 是否内置了发布清单（缺省 false：不伪造下载地址）。 */
     val parkHasManifest: Boolean = false,
     /** 宠物本机外观偏好；真实人格/情绪只来自宿主 persona/emotion 只读投影。 */
@@ -2248,6 +2255,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                         }
                         // 安装确认返回后不乐观标记已安装，交给真实探测。
                         refreshParkState()
+                        if (ok) startParkEnvironment(context)
                     }
                 }
             } catch (error: ParkFailure) {
@@ -2266,6 +2274,36 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                         parkMessage = error.message ?: "安装失败"
                     )
                 }
+            }
+        }
+    }
+
+    /** v1.3 三选一：单值互斥，切换只改当前值（立即使用不隐含另两项）。 */
+    fun chooseParkRoot(choice: ParkRootChoice) {
+        _state.update { it.copy(parkRootChoice = choice) }
+    }
+
+    /** 壳装完后自动下载环境；缺 environment 或失败均显式降级，不跳过。 */
+    private fun startParkEnvironment(context: android.content.Context) {
+        val release = runCatching { parkInstaller.readManifest(context) }.getOrNull()
+        val env = release?.environment
+        if (env == null) {
+            _state.update { it.copy(parkStage = ParkBootstrapStage.ENVIRONMENT, parkEnvReady = false, parkMessage = "宿主未提供环境包（environment），环境下载显式降级") }
+            return
+        }
+        _state.update { it.copy(parkStage = ParkBootstrapStage.ENVIRONMENT, parkEnvProgress = 0, parkMessage = "壳已安装，开始下载环境…") }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    parkInstaller.downloadEnvironment(context, env) { percent ->
+                        _state.update { s -> if (s.parkStage == ParkBootstrapStage.ENVIRONMENT) s.copy(parkEnvProgress = percent) else s }
+                    }
+                }
+                _state.update { it.copy(parkEnvReady = true, parkStage = ParkBootstrapStage.DONE, parkEnvProgress = 100, parkMessage = "环境已就绪") }
+            } catch (error: ParkFailure) {
+                _state.update { it.copy(parkStage = ParkBootstrapStage.ENVIRONMENT, parkMessage = "环境下载失败：" + (error.message ?: error.code)) }
+            } catch (error: Exception) {
+                _state.update { it.copy(parkStage = ParkBootstrapStage.ENVIRONMENT, parkMessage = "环境下载失败：" + (error.message ?: "未知")) }
             }
         }
     }
