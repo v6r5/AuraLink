@@ -77,7 +77,17 @@ class DispatchBriefTest {
 
     @Test
     fun `超过上限时给出超限问题且剩余为负`() {
-        val big = BriefFields(purpose = "P".repeat(300), doneWhen = "D".repeat(300), evidence = "E".repeat(400), antiCheat = "A".repeat(300))
+        // 七项全部填满（300+300+400+300+300+200+300=2100）才真正超过 2000 上限；
+        // 只填四项时连同标题与分隔符也才 1300 余字，永远超不了限。
+        val big = BriefFields(
+            purpose = "P".repeat(300),
+            doneWhen = "D".repeat(300),
+            evidence = "E".repeat(400),
+            antiCheat = "A".repeat(300),
+            boundaries = "B".repeat(300),
+            tradeoffs = "T".repeat(200),
+            unknowns = "U".repeat(300)
+        )
         val text = DispatchBrief.compose(big)
         assertTrue(text.length > DispatchBrief.LIMIT)
         assertTrue(DispatchBrief.issues(big).any { it.contains("上限") })

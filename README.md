@@ -27,6 +27,7 @@
 - v0.10.1：工具优先壳（UI-REDESIGN Phase 1–4）—— `AppShell` 顶栏/固定 3 核心底栏/响应式左右侧栏与模态抽屉（折叠持久化）、路由 `Route` + 返回栈 `NavState`、编译期扩展注册表 `FeatureRegistry`（槽位/能力门禁/路由解析，不预建业务页）、收件箱/任务筛选写路由 query、后端健康独立页 `/ops/backend-health`、壳内 404
 - v0.11：记忆只读投影页 `/ext/memory`（摘要/条目/kind 筛选/只读导出）+ 宠物域 P0 `/ext/pet/{house,expression,settings}`（2D 化身 + 6 情绪投影 + 本机名称/皮肤偏好）+ 「我的」宠物与记忆卡片 + 右栏状态摘要；适配层可注入 `memoryProvider`/`personaProvider`/`emotionProvider` 接线 `/memory` `/persona` `/emotion`，`dev-mock-host --memory --pet` 演示
 - v0.11.1：多线路候选——一台主机可存多条地址（本机 / 局域网 / 隧道 / 公网），连接时按优先级两阶段探测（`/meta` 判适配层与 `hostId` → `/health` 判可用）择优；`/connect` 线路列表（连接/重试/编辑/删除/标签/优先级）、「已切换线路」非静默提示、断连卡片逐条列原因、写确认框显示目标主机 + 线路、内置 WebView 同源换线路即重建
+- v0.12：派活「目标书」——目标七问结构化填写（目的/完成态/验收证据必填，其余留空不写入），组合成纯文本 goal 提交；与「直接写目标」双模式切换不丢内容；`POST /dispatch` 可带可选 `title`（≤48 字，取目的首行）
 - 保存连接、重试、更换主机、断开连接
 
 ## 明确不做（当前）
@@ -107,6 +108,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [docs/SPEC-v0.10.1.md](docs/SPEC-v0.10.1.md) / [docs/acceptance-v0.10.1.md](docs/acceptance-v0.10.1.md) —— 工具优先壳（双侧栏 / 路由 / 扩展注册，UI-REDESIGN Phase 1–4）
 - [docs/SPEC-v0.11.md](docs/SPEC-v0.11.md) / [docs/acceptance-v0.11.md](docs/acceptance-v0.11.md) —— 记忆只读投影 + 宠物域 P0（小屋 / 表达 / 设置）
 - [docs/SPEC-v0.11.1.md](docs/SPEC-v0.11.1.md) / [docs/acceptance-v0.11.1.md](docs/acceptance-v0.11.1.md) —— 多线路候选（一主机多地址 + 探测择优）
+- [docs/SPEC-v0.12.md](docs/SPEC-v0.12.md) —— 派活「目标书」（目标七问；规格为补写，实现见 `DispatchBrief.kt`）
 - [docs/UI-REDESIGN-SHELL.md](docs/UI-REDESIGN-SHELL.md) —— 工具优先前端设计（底部三核心 + 左右侧栏 + 路由/扩展机制，仅设计文档）
 - [docs/SPEC-adapter-v0.3.md](docs/SPEC-adapter-v0.3.md) —— 适配层写端点实现说明
 - [docs/DEPLOYMENT-GUIDE.md](docs/DEPLOYMENT-GUIDE.md) —— 手机端安装/权限/配对/保活/运维
