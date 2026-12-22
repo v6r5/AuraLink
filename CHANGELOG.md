@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### v0.13 只读扩域（C 类，部分完成）
+- 适配层 readonlyRoutes 扩展：`/agents`、`/projects`、`/maintenance`（provider 注入 + normalize，无 id/空对象判非法 502，能力表联动）
+- App：`AgentInfo`/`ProjectInfo`/`MaintenanceInfo` DTO + `fetchAgents/fetchProjects/fetchMaintenance` + 纯解析；「我的」增「智能体 / 项目（只读）」「服务状态（只读）」卡片（四态 + 能力门禁 maintenance/agents/projects）
+- 测试：适配层 41→**47/47**、JVM 161→**167/167**；`assembleDebug` BUILD SUCCESSFUL
+- **未做（阻塞）**：`FILE-001/002`（`/files/list` 需 root=宿主声明允许根，契约 v1 未暴露根来源，待契约 minor）
+- 说明：UI 已接线（非仅数据层）；像素级未验（无真机/模拟器），以编译+解析单测为完成口径
+
 ### v0.11.3 外部应用入口（引导安装）
 - 新增 `ParkApps`（纯逻辑，无 `android.*`）：目标包名、下载白名单（仅 `https://github.com/.../releases/download/...`）、清单解析（缺字段即抛，不造假）、ABI 择优、SHA-256 校验（长度非 64 一律不匹配）、存储预检（≥2×体积）、四态文案
 - 新增 `ParkInstaller`（Android 侧）：`PackageManager` 真实四态探测 / 下载边写边算摘要 / 失败删文件 / FileProvider 交系统安装器 / 系统卸载 intent / 未知来源授权 intent / 读取外置清单（缺失 → `MANIFEST_MISSING`）
