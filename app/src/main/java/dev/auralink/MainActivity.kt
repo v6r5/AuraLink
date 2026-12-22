@@ -136,7 +136,8 @@ class MainActivity : ComponentActivity() {
                             onAddComment = viewModel::addFeedbackComment,
                             onRefreshKnowledge = viewModel::loadKnowledge,
                             onOpenKnowledgeDetail = viewModel::loadKnowledgeDetail,
-                            onRefreshPlugins = viewModel::loadPlugins
+                            onRefreshPlugins = viewModel::loadPlugins,
+                            onRefreshBackups = viewModel::loadBackups
                             )
                         }
                     }

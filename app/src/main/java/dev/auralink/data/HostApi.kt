@@ -314,6 +314,15 @@ data class NotificationItem(
     val createdAt: String? = null
 )
 
+// ---------- v0.21 备份只读（adapter-first） ----------
+
+data class BackupInfo(
+    val id: String,
+    val createdAt: String? = null,
+    val size: Long? = null,
+    val status: String? = null
+)
+
 // ---------- v0.20 插件只读（adapter-first） ----------
 
 data class PluginInfo(
@@ -541,6 +550,10 @@ class HostApi(
     /** v0.18 通知列表只读（能力 notifications；适配层先行）。 */
     fun fetchNotifications(): ApiResult<List<NotificationItem>> =
         get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
+
+    /** v0.21 备份列表只读（能力 backup；适配层先行）。 */
+    fun fetchBackups(): ApiResult<List<BackupInfo>> =
+        get("$baseUrl$ADAPTER_PREFIX/maintenance/backups") { data, _ -> parseBackups(data) }
 
     /** v0.20 插件列表只读（能力 plugins；适配层先行）。 */
     fun fetchPlugins(): ApiResult<List<PluginInfo>> =
@@ -1319,6 +1332,20 @@ internal fun parsePlugins(data: JSONObject): List<PluginInfo> {
             version = obj.optString("version", "").takeIf { it.isNotBlank() },
             status = obj.optString("status", "").takeIf { it.isNotBlank() },
             enabled = if (obj.has("enabled") && !obj.isNull("enabled")) obj.optBoolean("enabled") else null
+        )
+    }
+}
+
+internal fun parseBackups(data: JSONObject): List<BackupInfo> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "backupId", "name")
+        if (id.isBlank()) return@mapNotNull null
+        BackupInfo(
+            id = id,
+            createdAt = obj.optString("createdAt", "").takeIf { it.isNotBlank() },
+            size = if (obj.has("size") && !obj.isNull("size")) obj.optLong("size") else null,
+            status = obj.optString("status", "").takeIf { it.isNotBlank() }
         )
     }
 }

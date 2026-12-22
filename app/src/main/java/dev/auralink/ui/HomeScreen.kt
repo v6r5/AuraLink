@@ -70,6 +70,7 @@ import dev.auralink.data.NotificationItem
 import dev.auralink.data.KnowledgeBase
 import dev.auralink.data.KnowledgeBaseDetail
 import dev.auralink.data.PluginInfo
+import dev.auralink.data.BackupInfo
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -181,7 +182,8 @@ fun HomeScreen(
     onAddComment: (String, String) -> Unit = { _, _ -> },
     onRefreshKnowledge: () -> Unit = {},
     onOpenKnowledgeDetail: (String) -> Unit = {},
-    onRefreshPlugins: () -> Unit = {}
+    onRefreshPlugins: () -> Unit = {},
+    onRefreshBackups: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -335,7 +337,8 @@ fun HomeScreen(
                 onAddComment = onAddComment,
                 onRefreshKnowledge = onRefreshKnowledge,
                 onOpenKnowledgeDetail = onOpenKnowledgeDetail,
-                onRefreshPlugins = onRefreshPlugins
+                onRefreshPlugins = onRefreshPlugins,
+                onRefreshBackups = onRefreshBackups
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -410,7 +413,8 @@ private fun ConnectedContent(
     onAddComment: (String, String) -> Unit,
     onRefreshKnowledge: () -> Unit,
     onOpenKnowledgeDetail: (String) -> Unit,
-    onRefreshPlugins: () -> Unit
+    onRefreshPlugins: () -> Unit,
+    onRefreshBackups: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -552,6 +556,8 @@ private fun ConnectedContent(
                     onOpenKnowledgeDetail = onOpenKnowledgeDetail,
                     pluginsView = state.pluginsView,
                     onRefreshPlugins = onRefreshPlugins,
+                    backupsView = state.backupsView,
+                    onRefreshBackups = onRefreshBackups,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1639,6 +1645,8 @@ private fun MineTab(
     onOpenKnowledgeDetail: (String) -> Unit,
     pluginsView: LoadState<List<PluginInfo>>,
     onRefreshPlugins: () -> Unit,
+    backupsView: LoadState<List<BackupInfo>>,
+    onRefreshBackups: () -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     diagnosticsExportMessage: String?,
@@ -1750,6 +1758,12 @@ private fun MineTab(
             } else {
                 Text("无待发送操作", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+
+        SectionCard("备份（只读）") {
+            ReadOnlyRows("备份", backupsView, onRefreshBackups, label = { b ->
+                (b.createdAt ?: b.id) + (b.size?.let { " · " + it + "B" } ?: "") + (b.status?.let { " · " + it } ?: "")
+            })
         }
 
         SectionCard("插件（只读）") {
