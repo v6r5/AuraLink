@@ -145,7 +145,21 @@ function capabilityTable(checkedAt, supported, writable = new Set(), unavailable
         }
         return table;
     };
-    return build(CAPABILITY_DEFS);
+    const table = build(CAPABILITY_DEFS);
+    // 适配层先行能力（契约 v1.1 待收编）：契约 CAPABILITY_DEFS 未含的键恒发出，缺 provider 时 unavailable+NO_PROVIDER。
+    for (const key of ['chats']) {
+        if (table[key]) continue;
+        const ready = supported.has(key);
+        table[key] = {
+            status: ready ? 'ready' : 'unavailable',
+            writable: ready && writable.has(key),
+            source: 'auralink-host-adapter',
+            reasons: ready ? [] : [unavailableReasons.get(key) || 'NO_PROVIDER'],
+            checkedAt,
+            adapterFirst: true
+        };
+    }
+    return table;
 }
 
 /**
@@ -195,6 +209,8 @@ export function createAdapterHandler(options = {}) {
     const projectsProvider = pickReadonlyProvider(services.projectsProvider);
     // v0.13：只读监控面板
     const maintenanceProvider = pickReadonlyProvider(services.maintenanceProvider);
+    // v0.15：对话只读（适配层先行，待契约 v1.1 收编）
+    const chatsProvider = pickReadonlyProvider(services.chatsProvider);
     const modelSelectionProvider =
         services.modelSelectionProvider &&
         typeof services.modelSelectionProvider.get === 'function' &&
@@ -232,6 +248,7 @@ export function createAdapterHandler(options = {}) {
         ['agents', agentsProvider],
         ['projects', projectsProvider],
         ['maintenance', maintenanceProvider]
+        ,['chats', chatsProvider]
     ]) {
         if (provider) {
             supported.add(key);
@@ -1213,6 +1230,30 @@ export function createAdapterHandler(options = {}) {
         return Object.keys(out).length > 0 ? out : null;
     };
 
+    const normalizeChats = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const id = firstNonEmptyString(item.id, item.chatId, item.sessionId);
+            if (id === undefined) continue;
+            const one = { id };
+            const title = nonEmptyString(item.title);
+            if (title !== undefined) one.title = title;
+            const lastMessage = nonEmptyString(item.lastMessage);
+            if (lastMessage !== undefined) one.lastMessage = lastMessage;
+            const updatedAt = iso(item.updatedAt ?? item.at);
+            if (updatedAt !== undefined) one.updatedAt = updatedAt;
+            const unread = typeof item.unread === 'number' && Number.isFinite(item.unread) ? item.unread : undefined;
+            if (unread !== undefined) one.unread = unread;
+            const taskId = nonEmptyString(item.taskId);
+            if (taskId !== undefined) one.taskId = taskId;
+            items.push(one);
+        }
+        return items.length > 0 ? { items } : null;
+    };
+
     const readonlyRoutes = [
         {
             path: '/memory',
@@ -1276,6 +1317,13 @@ export function createAdapterHandler(options = {}) {
             label: '运维',
             provider: maintenanceProvider,
             normalize: normalizeMaintenance
+        },
+        {
+            path: '/chats',
+            key: 'chats',
+            label: '对话',
+            provider: chatsProvider,
+            normalize: normalizeChats
         }
     ];
 

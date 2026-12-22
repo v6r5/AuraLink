@@ -260,6 +260,18 @@ data class MaintenanceInfo(
     val updatedAt: String? = null
 )
 
+// ---------- v0.15 对话只读投影（适配层先行） ----------
+
+/** 会话投影：契约未定，仅取稳定字段；无 id 丢弃。 */
+data class ChatInfo(
+    val id: String,
+    val title: String? = null,
+    val lastMessage: String? = null,
+    val updatedAt: String? = null,
+    val unread: Int? = null,
+    val taskId: String? = null
+)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -424,6 +436,10 @@ class HostApi(
     /** v0.13 只读运维投影（能力 maintenance）。 */
     fun fetchMaintenance(): ApiResult<MaintenanceInfo> =
         get("$baseUrl$ADAPTER_PREFIX/maintenance") { data, _ -> parseMaintenance(data) }
+
+    /** v0.15 对话列表只读投影（能力 chats；适配层先行，待契约 v1.1 收编）。 */
+    fun fetchChats(): ApiResult<List<ChatInfo>> =
+        get("$baseUrl$ADAPTER_PREFIX/chats") { data, _ -> parseChats(data) }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
     fun fetchEvents(cursor: String? = null, limit: Int? = null): ApiResult<EventPage> {
@@ -1014,6 +1030,22 @@ internal fun parseMaintenance(data: JSONObject): MaintenanceInfo {
         backups = backups,
         updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
     )
+}
+
+internal fun parseChats(data: JSONObject): List<ChatInfo> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "chatId", "sessionId")
+        if (id.isBlank()) return@mapNotNull null
+        ChatInfo(
+            id = id,
+            title = obj.optString("title", "").takeIf { it.isNotBlank() },
+            lastMessage = obj.optString("lastMessage", "").takeIf { it.isNotBlank() },
+            updatedAt = obj.optString("updatedAt", "").takeIf { it.isNotBlank() },
+            unread = if (obj.has("unread") && !obj.isNull("unread")) obj.optInt("unread") else null,
+            taskId = obj.optString("taskId", "").takeIf { it.isNotBlank() }
+        )
+    }
 }
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {
