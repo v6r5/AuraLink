@@ -18,7 +18,7 @@ function epCapSpec(ep){
 // ============ 一、契约规格结构 ============
 test('契约元数据：v1.0 冻结、路径前缀、版本锁规则', () => {
   assert.equal(spec.contract, 'host-adapter');
-  assert.equal(spec.version, '1.0');
+  assert.equal(spec.version, '1.1');
   assert.equal(spec.status, 'frozen');
   assert.equal(spec.pathPrefix, '/host-adapter/v1');
   assert.equal(spec.versionLock.appMajor, 1);
@@ -46,7 +46,7 @@ test('错误码与原因码完整', () => {
 });
 
 test('能力键与流程编排子能力完整，blocks 恒不可用', () => {
-  const required = ['inbox','tasks','dispatch','dag','approvals','models','model-selection','providers','memory','projects','agents','usage','web-search','learning','writing','library','files','maintenance','persona','emotion','events','vibecoding'];
+  const required = ['inbox','tasks','dispatch','dag','approvals','models','model-selection','providers','memory','projects','agents','usage','web-search','learning','writing','library','files','maintenance','persona','emotion','events','vibecoding','chats','notifications','knowledge','feedback','diagnostics'];
   for(const key of required) assert.ok(spec.capabilities[key], '缺少能力键 ' + key);
   assert.equal(Object.keys(spec.capabilities).length, required.length);
   const sub = spec.capabilities.vibecoding.subcapabilities;
@@ -58,7 +58,7 @@ test('能力键与流程编排子能力完整，blocks 恒不可用', () => {
 });
 
 test('端点清单：id 唯一、方法合法、能力引用有效、数量为 47', () => {
-  assert.equal(spec.endpoints.length, 47);
+  assert.equal(spec.endpoints.length, 57);
   const ids = new Set();
   for(const ep of spec.endpoints){
     assert.ok(!ids.has(ep.id), '重复端点 id ' + ep.id);
@@ -127,7 +127,7 @@ test('写端点均要求写作用域与幂等键，且能力可写性一致', ()
     if(ep.expectedVersionRequired) assert.ok(ep.writable, ep.id + ' 只读端点不能要求 expectedVersion');
   }
   // 创建型写端点不需要 expectedVersion；其余变更已有对象的写端点必须要求
-  const creation = ['dispatch','vibecoding-projects-create'];
+  const creation = ['dispatch','vibecoding-projects-create','feedback-ticket-create','feedback-ticket-comment','feedback-attachment-upload','diagnostics-export'];
   for(const ep of writes){
     if(creation.includes(ep.id)) assert.equal(ep.expectedVersionRequired, false, ep.id);
     else assert.equal(ep.expectedVersionRequired, true, ep.id);
@@ -271,7 +271,7 @@ async function api(method, path, opts = {}){
 test('假宿主：/meta 与 /health 合法，响应头带 X-Contract-Version', async () => {
   const meta = await api('GET', '/meta');
   assert.equal(meta.status, 200);
-  assert.equal(meta.headers.get('x-contract-version'), '1.0');
+  assert.equal(meta.headers.get('x-contract-version'), '1.1');
   assert.equal(validateEnvelope(spec, 'meta', meta.json).ok, true);
   assert.equal(validateCapabilityTable(spec, meta.json.data.capabilities).ok, true);
   const health = await api('GET', '/health');
