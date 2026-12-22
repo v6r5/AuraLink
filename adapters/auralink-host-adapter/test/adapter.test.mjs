@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { createAdapterHandler } from '../lib/handler.js';
 import { apply } from '../index.js';
+
+// 版本以 package.json 为准（契约 versionLock 要求适配层 1.y.z），不在测试里硬编码。
+const ADAPTER_VERSION = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+).version;
 
 const READ_TOKEN = 'read-token-0123456789';
 const WRITE_TOKEN = 'write-token-0123456789';
@@ -226,7 +232,7 @@ test('插件 apply 注册 prefix 路由，并直接可用', async () => {
         const body = await res.json();
         assert.equal(body.data.hostId, 'host-plugin');
         assert.equal(body.data.hostName, 'Plugin Host');
-        assert.equal(body.data.adapterVersion, '0.1.0');
+        assert.equal(body.data.adapterVersion, ADAPTER_VERSION);
     } finally {
         await server.close();
     }
