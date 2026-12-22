@@ -1378,7 +1378,7 @@ v0.11 宠物 P0（小屋/表达/设置 + 情绪投影）
 
 ## 18. 多引擎/多 Harness 参考：dsh-together（2026-12-22 追加，参考非依赖）
 
-> 用户询问「在同一个 DSH 对话中切换 9 大原生编程智能体，保留各自原生运行时与订阅，并提供上下文交接、共享笔记、AI 自动审批与跨引擎团队协作」并指明参考仓库。已核实对应插件为 **`shkzhang/dsh-together`**（npm `dsh-harness-together`，MIT，TypeScript；当前 v0.1.20 支持 10 引擎：DSH、Codex、Claude Code、ZCode、GitHub Copilot、OpenCode、Antigravity、Cursor、Grok CLI、Kimi Code；`engines.dsh >=0.2.2-rc.5 <0.4.0-0`）。本机已装入 web profile（备份 `web.bak-20261222-1412`），仅作评估；AuraLink **不依赖**该插件，只借鉴其交互与架构概念。
+> 用户询问「在同一个 DSH 对话中切换 9 大原生编程智能体，保留各自原生运行时与订阅，并提供上下文交接、共享笔记、AI 自动审批与跨引擎团队协作」并指明参考仓库。已核实对应插件为 **`shkzhang/dsh-together`**（npm `dsh-harness-together`，MIT，TypeScript；当前 v0.1.20 支持 10 引擎：DSH、Codex、Claude Code、ZCode、GitHub Copilot、OpenCode、Antigravity、Cursor、Grok CLI、Kimi Code；`engines.dsh >=0.2.2-rc.5 <0.4.0-0`）。用户 2026-12-22 明确：**不装在 App/profile**；已从 web profile 卸载（不保留依赖），仅作设计参考；AuraLink **不依赖**该插件，只借鉴其交互与架构概念。
 
 ### 18.1 能力拆解（供 AuraLink 对照）
 
@@ -1403,7 +1403,7 @@ v0.11 宠物 P0（小屋/表达/设置 + 情绪投影）
 ### 18.3 参考链接
 
 - 仓库：https://github.com/shkzhang/dsh-together ；npm：`dsh-harness-together`；官网：https://shkzhang.github.io/dsh-together/
-- 安装（仅评估用，需重启 DSH）：`dsh plugin --profile web add dsh-harness-together`
+- 按用户要求**不安装到 App/profile**；若仅本地研究可自行安装，但需重启 DSH，且不纳入 AuraLink 依赖。
 
 ---
 
