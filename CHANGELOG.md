@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### v0.17 反馈/工单域（规格 v4 新增，逐切片落地）
+- 规格：`docs/SPEC-feedback-domain.md`（19 页 + 用户 15 步 + 管理 14 步 + 6 审批规则）
+- **FB-001 反馈列表只读**：适配层 `/feedback/tickets`（feedbackProvider 注入+归一化+能力 adapter-first）；App「我的·反馈」卡（四态）
+- **FB-002 新建反馈**：适配层 `POST /feedback/tickets`（write 作用域 + Idempotency-Key + 字段白名单 + 幂等重放 + 201）；App 表单 UI（类型/标题/描述 + 提交 + 回执，VM 幂等键）
+- **FB-003 反馈详情只读数据层**：适配层 `GET /feedback/tickets/{id}`（NOT_FOUND→404）；HostApi fetchFeedbackDetail + 解析（详情 UI 待补）
+- 测试：适配层 47→**61/61**、JVM 167→**176/176**；契约 24/24、后端 66/66；`assembleDebug` OK
+- **未做（待后续）**：FB-003 详情 UI、FB-007 附件上传（脱敏预览/审批，P0 最敏感）、APPR-FB-* 审批页、诊断包导出；均 adapter-first、待契约 JSON 正式收编
+
 ### v0.15 对话只读（适配层先行，待契约 v1.1 收编）
 - 适配层：`GET /chats` 注入 `chatsProvider` + `normalizeChats`（丢弃无 id，全空 502）；capabilityTable 支持 adapter-first 能力（chats 恒发出，缺 provider→unavailable+NO_PROVIDER）
 - App：`ChatInfo` DTO + `fetchChats` + `parseChats`；「收件箱」顶「对话（只读）」区（四态 + 能力门禁 + 重试）
