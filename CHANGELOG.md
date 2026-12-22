@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 增量3（插件/备份/安全只读 + 五档预设 + 契约 v1.1 并入 + 并行详情，2026-12-23）
+- **契约 v1.1 正式并入**：`host-adapter-contract.v1.json` 1.0→1.1，只增 +10 端点(57) +5 能力键(27)；契约测试随版更新（version/端点/能力键/creation 名单/版本头断言）。`3429c63`
+- **v0.20 插件列表只读 PLUGIN-001**：`/plugins`（adapter-first）+ HostApi + VM + 卡。`111c7b1`
+- **v0.21 备份列表只读 DATA-001**：`/maintenance/backups`（adapter-first）+ 卡。`aa3b83e`
+- **v0.22 安全总览只读 SEC-001**：`/security/summary`（adapter-first）+ 卡。`583dcd5`
+- **v0.23 功能/插件五档预设**：NATIVE/INITIAL/PRESET/ALL_ON/CUSTOM（`data/FeaturePreset.kt` + UiPrefs 持久化 + VM + 「我的·功能预设」卡 + 各卡可见性包裹；能力缺失仍置灰）。`f8587df`
+- **v0.24 并行 4 流（按层）只读详情**：`/knowledge-bases/{id}/documents`、`/projects/{id}`、`/agents/{id}`；HostApi 三 DTO + VM + UI 详情 Dialog。`ce9e1b9` `f7e6cc0` `2bda0ae` `fab8e01`；接口契约 `7e69712`
+- 验证（2026-12-22T21:4xZ）：契约 24/24、适配层 79/79、后端 66/66、JVM 198/198、assembleDebug OK
+- 阻塞（未做）：NOTI-003 通知设置（需 PUT 写+契约）、记忆写（需 ADR）
+
 ### 增量2（知识库只读 / 通知详情 / 契约 v1.1 草约，2026-12-23）
 - **KB-001 知识库列表只读**：适配层 `/knowledge-bases`（knowledgeProvider+归一化+能力 adapter-first）；HostApi `KnowledgeBase`+fetch/parse；VM `knowledgeView`+`loadKnowledge`；「我的·知识库（只读）」卡 + 统计行。`faa1058` `1db6640`
 - **KB-002 知识库详情只读**：`GET /knowledge-bases/{id}`（NOT_FOUND→404）；`KnowledgeBaseDetail`+fetch/parse；VM `kbDetail`+`loadKnowledgeDetail`；知识库卡点条目→详情 Dialog。`ed171a0`
