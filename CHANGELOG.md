@@ -39,7 +39,7 @@
 - 新增 `docs/SPEC-v0.9.md`、`docs/acceptance-v0.9.md`；README/STATUS/ROADMAP-overall 同步
 
 ### Notes
-- 真机界面与迁移未验证（Shizuku/白名单不可用）
+- 真机审核通过（Mock 宿主 3999 + 后端 8787）：待审批、本地审计 trace/筛选/导出、后端健康分项、审批决定、任务/事件流/对话回归均正常（用户确认「全部正常」；无截图，Shizuku/白名单不可用）
 
 ## [0.8.0] - 2026-12-22
 
