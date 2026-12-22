@@ -101,6 +101,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [docs/SPEC-v0.3.md](docs/SPEC-v0.3.md) —— 写路径规格与验收项（v0.1/v0.2 同名文件保留）
 - [docs/SPEC-v0.9.md](docs/SPEC-v0.9.md) / [docs/acceptance-v0.9.md](docs/acceptance-v0.9.md) —— 可观测打通（traceId / 本地审计 / 后端 health）
 - [docs/SPEC-v0.10.md](docs/SPEC-v0.10.md) / [docs/acceptance-v0.10.md](docs/acceptance-v0.10.md) —— 安全收口（Keystore token / 权限说明 / 依赖扫描）
+- [docs/UI-REDESIGN-SHELL.md](docs/UI-REDESIGN-SHELL.md) —— 工具优先前端设计（底部三核心 + 左右侧栏 + 路由/扩展机制，仅设计文档）
 - [docs/SPEC-adapter-v0.3.md](docs/SPEC-adapter-v0.3.md) —— 适配层写端点实现说明
 - [docs/DEPLOYMENT-GUIDE.md](docs/DEPLOYMENT-GUIDE.md) —— 手机端安装/权限/配对/保活/运维
 - [docs/UPGRADE-GUIDE.md](docs/UPGRADE-GUIDE.md) —— 升级、备份、回滚（三条升级线）
