@@ -15,11 +15,12 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 11 / 0.10.0-debu
 - **v0.8「审批队列」**：收件箱 Tab 顶部「待审批」区（能力门禁；无 provider 显示 `NO_PROVIDER`，不用空列表冒充）；点选条目展开同意/拒绝（拒绝理由必填），决定带 `Idempotency-Key` + `expectedVersion`；`409 VERSION_CONFLICT`/`ACTION_NOT_ALLOWED` 提示并重取队列；网络失败入 `outbox` 复用幂等键；成功后重取队列；适配层插件支持注入 `approvalProvider`，`dev-mock-host --approvals` 注入 2 条示例审批
 - **Backend M0（PR Agent 后端骨架）**：新建 `backend/`（Node ≥ 22 ESM 零依赖）；`auralink-config.json` schema 校验 + 敏感键拒绝 + `config-history` 快照原子保存；traceId JSON 行日志（脱敏）；`/health` 四检查项；`/metrics` 计数器注册表；`agent-memory/` 初始化；CI 新增 backend job；测试 21/21（见 `acceptance-backend-M0.md`）
 - **Backend M1（可观测与安全底座）**：审计哈希链 + `audit:verify` CLI；GitHub App JWT/installation token + `/health` 真实连通性；`POST /github/webhook` HMAC 验签 + 输入校验 + 写审计；`src/validate.mjs` 与 `src/rules.mjs`（受保护路径/既有测试/仅格式化/大改动保护）；测试 39/39（见 `acceptance-backend-M1.md`）
+- **Backend M2（稳定性与评审编排）**：持久化任务队列（优先级/背压/重启恢复/重试/指纹去重）；熔断器 + 滑动窗口限流接入 GitHub 客户端；告警引擎（PR 失败/Webhook/巡检/token 到期，冷却去重）；PR 提案编排（注入 generator→规则→建 PR→审计/指标/告警，熔断延迟）与评审/CI 闭环；agent-memory 最小读写 + 指标埋点；测试 66/66（见 `acceptance-backend-M2.md`）
 - **v0.9「可观测打通」**：`HostApi` 请求带 `X-Trace-Id` 并解析响应头 traceId；适配层沿用/重生成 + 响应头回传 + 可选请求日志；local audit v2（`trace_id`，`ALTER TABLE` 保留旧记录）；本地审计只读页（类型/时间筛选 + 文本导出）；「我的」后端 `/health` 四项分项展示与地址持久化（见 `SPEC-v0.9.md` / `acceptance-v0.9.md`）
 - **v0.9 真机审核（2026-12-22）**：真机连接 Mock 宿主 `127.0.0.1:3999`（`--approvals`）+ 后端 `127.0.0.1:8787`；待审批队列、本地审计（trace/筛选/导出文本）、后端健康分项、审批决定、任务/事件流/对话回归均正常（用户确认「全部正常」；后端日志 `03:35:41 UTC GET /health 200 degraded traceId=0a858d82…`）
 - **v0.10「安全收口」**：token 迁 Android Keystore（TokenCipher AES-256-GCM + TokenVault AndroidKeyStore；旧 SQLite/SharedPreferences 明文自动迁移并清除；不可用降级内存 + 首页提示）；权限与隐私说明（连接页 + 我的）；`.github/dependabot.yml` 四个生态；见 `SPEC-v0.10.md` / `acceptance-v0.10.md`
 - **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`/events`（快照差分 + 游标）、`/approvals*`（注入提供方）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）、`POST /tasks/{id}/messages`；Bearer 鉴权 + 版本协商 + 幂等回执 24h
-- **测试**：JVM 44/44、契约 22/22、适配层 31/31、后端 39/39
+- **测试**：JVM 44/44、契约 22/22、适配层 31/31、后端 66/66
 - **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/acceptance v0.1–v0.8、plan v0.1–v0.3、tasks v0.1–v0.4、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
 - **构建**：本地工具链（JDK 17 + SDK 35 + Gradle 8.9 + qemu aapt2）可产 debug/release；CI（契约测试 + 单测 + APK）/ Release（tag 触发、签名可选、SHA256）
 

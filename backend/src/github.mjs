@@ -1,5 +1,7 @@
 import { createPrivateKey, createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { createCircuitBreaker } from './breaker.mjs';
+import { createRateLimiter } from './ratelimit.mjs';
 
 export class GithubError extends Error {
     constructor(code, message, { status = null } = {}) {
@@ -74,10 +76,23 @@ export function createGithubAppClient({
     now = () => Date.now(),
     apiBase = 'https://api.github.com',
     timeoutMs = 8000,
-    logger = null
+    logger = null,
+    circuitBreaker = null,
+    rateLimiter = null,
+    onTokenIssued = null
 } = {}) {
     const { appId, installationId } = readGithubIdentity(env);
     let cachedToken = null;
+    const breaker =
+        circuitBreaker ||
+        createCircuitBreaker({
+            failureThreshold: 3,
+            cooldownMs: 30_000,
+            now,
+            onStateChange: (detail) => logger?.warn?.('github.circuit_state', detail)
+        });
+    const limiter =
+        rateLimiter || createRateLimiter({ limit: 60, windowMs: 60_000, now });
 
     function isConfigured() {
         return missingGithubEnv(env).length === 0;
@@ -115,7 +130,28 @@ export function createGithubAppClient({
         if (status === 403 || status === 429) {
             return new GithubError('RATE_LIMITED', `GitHub 限流或权限不足：${message}`, { status });
         }
+        if (status === 404) return new GithubError('NOT_FOUND', `GitHub 资源不存在：${message}`, { status });
+        if (status === 422) return new GithubError('VALIDATION_FAILED', `GitHub 校验失败：${message}`, { status });
         return new GithubError('UPSTREAM_UNAVAILABLE', `GitHub API 返回 HTTP ${status}：${message}`, { status });
+    }
+
+    async function apiFetch(url, options, { rateKey = 'github-api' } = {}) {
+        const ticket = limiter.consume(rateKey);
+        if (!ticket.allowed) {
+            throw new GithubError(
+                'RATE_LIMITED',
+                `本地 GitHub 调用限流（${rateKey}，${ticket.retryAfterMs}ms 后重试）`,
+                { status: 429 }
+            );
+        }
+        try {
+            return await breaker.execute(() => fetchWithTimeout(url, options));
+        } catch (error) {
+            if (error?.code === 'CIRCUIT_OPEN') {
+                throw new GithubError('CIRCUIT_OPEN', error.message, { status: null });
+            }
+            throw error;
+        }
     }
 
     /** 获取 installation token（短期、缓存到过期前 60s）；失败抛出 GithubError。 */
@@ -128,7 +164,7 @@ export function createGithubAppClient({
             return cachedToken;
         }
         const jwt = buildGithubAppJwt({ appId, privateKey: privateKey(), nowMs: now() });
-        const res = await fetchWithTimeout(
+        const res = await apiFetch(
             `${apiBase}/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
             {
                 method: 'POST',
@@ -157,10 +193,59 @@ export function createGithubAppClient({
             token: body.token,
             expiresAtMs: Number.isFinite(expiresAtMs) ? expiresAtMs : now() + 55 * 60 * 1000
         };
+        if (typeof onTokenIssued === 'function') {
+            try {
+                onTokenIssued(cachedToken.expiresAtMs);
+            } catch {
+                // 回调失败不影响 token 使用。
+            }
+        }
         if (logger && typeof logger.info === 'function') {
             logger.info('github.token_issued', { expiresAt: new Date(cachedToken.expiresAtMs).toISOString() });
         }
         return cachedToken;
+    }
+
+    /** 带 installation token 与熔断/限流的 GitHub API 请求。 */
+    async function request(apiPath, { method = 'GET', body = null, headers = {} } = {}) {
+        const token = await getInstallationToken();
+        const res = await apiFetch(`${apiBase}${apiPath}`, {
+            method,
+            headers: {
+                authorization: `Bearer ${token.token}`,
+                accept: 'application/vnd.github+json',
+                'x-github-api-version': '2022-11-28',
+                'user-agent': 'AuraLink-backend',
+                ...(body !== null ? { 'content-type': 'application/json' } : {}),
+                ...headers
+            },
+            ...(body !== null ? { body: JSON.stringify(body) } : {})
+        });
+        let data = null;
+        if (res.status !== 204) {
+            try {
+                data = await res.json();
+            } catch {
+                data = null;
+            }
+        }
+        if (!res.ok) {
+            throw mapHttpError(res.status, data?.message || '未返回错误说明');
+        }
+        return data;
+    }
+
+    /** 创建 PR（用于提案发布；写操作仍由规则层与人工审核闸门约束）。 */
+    async function createPullRequest({ owner, repo, title, body = '', head, base = 'main', draft = false }) {
+        for (const [name, value] of Object.entries({ owner, repo, title, head })) {
+            if (typeof value !== 'string' || !value.trim()) {
+                throw new GithubError('VALIDATION_FAILED', `创建 PR 缺少字段：${name}`);
+            }
+        }
+        return request(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`, {
+            method: 'POST',
+            body: { title, body, head, base, draft }
+        });
     }
 
     /** /health 用：验证凭证与 GitHub 连通性；任何失败都返回 degraded 而不是抛错。 */
@@ -188,6 +273,8 @@ export function createGithubAppClient({
                       ? 'INVALID_CREDENTIALS'
                       : code === 'RATE_LIMITED'
                         ? 'RATE_LIMITED'
+                        : code === 'CIRCUIT_OPEN'
+                          ? 'CIRCUIT_OPEN'
                         : code === 'UPSTREAM_UNAVAILABLE'
                           ? 'UPSTREAM_UNAVAILABLE'
                           : 'UPSTREAM_ERROR';
@@ -195,5 +282,12 @@ export function createGithubAppClient({
         }
     }
 
-    return { isConfigured, getInstallationToken, checkConnectivity };
+    return {
+        isConfigured,
+        getInstallationToken,
+        checkConnectivity,
+        request,
+        createPullRequest,
+        circuit: () => breaker.snapshot()
+    };
 }

@@ -34,3 +34,4 @@ token.txt
 
 # 后端运行时数据（审计日志等）
 audit/
+queue/

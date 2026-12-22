@@ -17,6 +17,14 @@
 - 新增 `src/validate.mjs`（路径穿越/非法引用/原型污染/超深超长/NUL）与 `src/rules.mjs`（受保护路径+白名单、既有测试保护、仅格式化开关、大改动保护）
 - 后端测试 21 → **39**（audit 3、validate 4、rules 5、github 3、server 新增 3）；`docs/SPEC-backend-M1.md`、`docs/acceptance-backend-M1.md`
 
+### Backend M2（稳定性与评审编排）
+- 新增持久化任务队列（优先级 user_request > review > agent_auto、背压 QUEUE_FULL、重启恢复、失败重试/延迟释放、需求指纹去重）
+- 新增熔断器（连续失败打开/冷却/半开单探测）与滑动窗口限流，接入 GitHub 客户端（`CIRCUIT_OPEN` / `RATE_LIMITED`）与提案生成
+- 新增告警引擎（PR 连续失败、Webhook 错误窗口、巡检错误窗口、GitHub token 将过期/已过期；冷却去重；sink 可注入）
+- 新增 PR 提案编排（注入 generator：生成→边界规则→建 PR→审计/指标/告警；熔断/限流延迟重试）与评审/CI 事件闭环（changes_requested 计数+审计+review 跟进队列，approved/merged/CI 失败）
+- 新增 agent-memory 最小 JSONL 读写与读写指标；`/metrics` 业务计数埋点；`/github/webhook` 错误触发告警、合法事件调用评审处理并返回 `handled`
+- 后端测试 39 → **66**（queue 6、breaker 3、ratelimit 2、alerts 3、memory 1、pipeline 7、github +3、server +2）；`docs/SPEC-backend-M2.md`、`docs/acceptance-backend-M2.md`
+
 ### Docs
 - README 版本状态对齐 v0.6.1：前端承载由「三模式」更正为「双模式（原生 / DSH 原生 Web）」，移除已下线的独立 SPA 描述，补齐 v0.4–v0.6 能力清单
 - `docs/STATUS.md` 补 2026-12-22 复验证据（构建 20s；JVM 27/27、契约 21/21、适配层 26/26；镜像 122 文件哈希一致）与 GitHub 远端修正记录（`v6r5/AuraLink`）

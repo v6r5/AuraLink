@@ -1,12 +1,12 @@
 # AuraLink Backend（PR Agent 后端）
 
-> M0 骨架 + M1 可观测与安全底座：Node ≥ 22、ESM、**零第三方依赖**（只用 `node:*`）。实现依据 `docs/SPEC-backend-M0.md`、`docs/SPEC-backend-M1.md` 与 `docs/adr/0006-pr-agent-backend.md`。
+> M0 骨架 + M1 可观测与安全底座 + M2 稳定性与评审编排：Node ≥ 22、ESM、**零第三方依赖**（只用 `node:*`）。实现依据 `docs/SPEC-backend-M0.md`、`SPEC-backend-M1.md`、`SPEC-backend-M2.md` 与 `docs/adr/0006-pr-agent-backend.md`。
 
 ## 快速开始
 
 ```bash
 cd /root/工作台app开发/AuraLink/backend
-npm test            # node --test test/*.test.mjs（39 条）
+npm test            # node --test test/*.test.mjs（66 条）
 npm start           # 默认 http://127.0.0.1:8787
 npm run audit:verify  # 校验审计哈希链（默认 <dataDir>/audit/audit.jsonl）
 ```
@@ -61,6 +61,17 @@ GitHub 未配置时服务仍可启动，`/health` 的 `github` 项为 `degraded 
 - 校验：`npm run audit:verify`（或 `node src/audit-cli.mjs verify <file>`），正常退出码 0，异常非 0
 - `POST /github/webhook` 合法事件以 `actor=发送者`、`action=webhook.received` 写入
 
+## 队列 / 熔断 / 限流 / 告警（M2）
+
+- **任务队列** `src/queue.mjs`：持久化 `<AURALINK_DATA_DIR>/queue/queue.json`（已 gitignore）；优先级 `user_request(100) > review(50) > agent_auto(10)`、同优先级 FIFO；pending 满（默认 100）返回 `QUEUE_FULL`；重启时 `running → pending`；失败可重试（默认最多 3 次）；`release` 支持延迟重试。
+- **去重**：`computeFingerprint(scope, payload)`；active 任务直接复用，完成/失败 24h 窗口内复用（`DUPLICATE_ACTIVE`/`DUPLICATE_RECENT`）。
+- **熔断** `src/breaker.mjs`：GitHub API 连续失败 3 次打开、冷却 30s、半开单探测；打开期间 `RATE_LIMITED/CIRCUIT_OPEN` 下提案任务释放回队列。`/health` 的 github 原因码含 `CIRCUIT_OPEN`。
+- **限流** `src/ratelimit.mjs`：GitHub 客户端默认 60 次/分钟（滑动窗口）；提案生成受 `proposal-generate` 限制（需注入 limiter）。
+- **告警** `src/alerts.mjs`：PR 连续失败、Webhook 错误窗口、巡检/生成错误窗口、GitHub token 将过期/已过期；同类冷却期内不重复；`sink` 可注入（默认记日志）。
+- **PR 提案编排** `src/pipeline.mjs`：`enqueueProposal` / `processNext`（需注入 `proposalGenerator.generate()` 与 GitHub 客户端）/ `handleReviewEvent`（changes_requested 计数+审计+入 review 跟进队列，approved/merged/CI 失败审计与计数）。未注入生成器时 `processNext` 显式抛错，不伪造 PR。
+- **agent-memory 最小存储** `src/memory.mjs`：JSONL 追加/读取 + 读写指标（快照/恢复在 M3）。
+- **指标**：`/metrics` 中 `tasks_*`、`pr_created_total`、`pr_review_request_changes_total`、`ci_failed_total`、`memory_reads_total/memory_writes_total` 在对应流程埋点。
+
 ## Agent 边界规则（M1 模块，M2 接入编排）
 
 `src/rules.mjs` 的 `evaluateProposal(files, {sourceType, config, whitelistPaths, allowFormatOnly})`：
@@ -88,13 +99,19 @@ backend/
 │   ├── audit-cli.mjs     # audit:verify CLI
 │   ├── github.mjs        # GitHub App JWT / installation token / 连通性检查
 │   ├── validate.mjs      # 路径/引用/payload 输入校验
-│   └── rules.mjs         # Agent 能力边界规则
-└── test/                 # node:test 测试（9 个文件，39 条）
+│   ├── rules.mjs         # Agent 能力边界规则
+│   ├── queue.mjs         # 持久化任务队列（优先级/背压/恢复/去重）
+│   ├── breaker.mjs       # 熔断器
+│   ├── ratelimit.mjs     # 滑动窗口限流
+│   ├── alerts.mjs        # 告警引擎
+│   ├── memory.mjs        # agent-memory 最小读写
+│   └── pipeline.mjs      # PR 提案编排 + 评审事件闭环
+└── test/                 # node:test 测试（15 个文件，66 条）
 ```
 
 ## 范围（M0 之外）
 
-M2 再做：队列/去重/熔断/限流/告警/指标埋点、Webhook 事件入队消费、PR 提案编排；M3 记忆与配置备份/回滚、评审记录导出、自动 Changelog。详见 `docs/ROADMAP-overall.md`。
+M3 再做：记忆与配置快照/回滚、评审记录导出、自动 Changelog。真实 LLM 生成器与独立 worker 调度后续接入；详见 `docs/ROADMAP-overall.md`。
 
 ## 容器/守护（M0 建议）
 

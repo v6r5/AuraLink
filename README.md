@@ -39,7 +39,7 @@
 
 ```
 app/                 Android 应用（Compose）
-backend/             PR Agent 后端（Node ≥ 22 ESM 零依赖）：M0 骨架 + M1 可观测与安全底座（/health、/metrics、traceId 日志、配置校验、审计哈希链、GitHub App 连通性、Webhook 验签、边界规则）
+backend/             PR Agent 后端（Node ≥ 22 ESM 零依赖）：M0 骨架 + M1 可观测与安全底座 + M2 稳定性（队列/去重/熔断/限流/告警/指标、提案编排与评审闭环）
 adapters/            宿主侧 DSH 插件（auralink-host-adapter：契约 47 端点已接线 6 组 —— meta/health/tasks/dispatch/actions/approvals/events，其余按契约 503 降级）
 contract-v1/         宿主适配契约 v1 + 契约测试 + 假宿主
 docs/                宪法、决定表、版本规范（SPEC）、验收、ADR
@@ -56,7 +56,7 @@ tools/               辅助脚本（如无 git 时的 GitHub 发布脚本）
 2. 打 tag `v*` → `.github/workflows/release.yml` 构建并创建 GitHub Release，附 APK 与 SHA256。
 3. Release 签名密钥通过仓库 Secrets 注入（`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`）；未配置时回退 debug 签名，仅供内测安装。
 
-环境要求：JDK 17 / Android SDK 35 / Gradle 8.9 / Node ≥ 22。纯 Node 部分（契约 22 条 + 适配层 31 条 + 后端 39 条）不需要 Android 工具链；仓库不带 `gradlew`，本地构建统一走 `tools/build-android-local.sh`（自动注入 `/root/toolchain`，缺件时脚本直接报错退出）。完整步骤见 [docs/INSTALL.md](docs/INSTALL.md)。
+环境要求：JDK 17 / Android SDK 35 / Gradle 8.9 / Node ≥ 22。纯 Node 部分（契约 22 条 + 适配层 31 条 + 后端 66 条）不需要 Android 工具链；仓库不带 `gradlew`，本地构建统一走 `tools/build-android-local.sh`（自动注入 `/root/toolchain`，缺件时脚本直接报错退出）。完整步骤见 [docs/INSTALL.md](docs/INSTALL.md)。
 
 本地容器也有一套可用工具链（`/root/toolchain`：JDK 17 + Android SDK 35 + Gradle 8.9）；
 arm64 上用 `qemu-x86_64-static` 跑 Google 的 x86_64 `aapt2`，由脚本自动注入 override：
@@ -111,6 +111,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [docs/SPEC-backend-M0.md](docs/SPEC-backend-M0.md) —— PR Agent 后端 M0 规格（骨架/配置/日志/健康/指标/CI）
 - [docs/acceptance-backend-M0.md](docs/acceptance-backend-M0.md) —— 后端 M0 验收证据（21 条测试 + 冒烟记录）
 - [docs/SPEC-backend-M1.md](docs/SPEC-backend-M1.md) / [docs/acceptance-backend-M1.md](docs/acceptance-backend-M1.md) —— 后端 M1（审计哈希链 / GitHub App / Webhook 验签 / 边界规则）
+- [docs/SPEC-backend-M2.md](docs/SPEC-backend-M2.md) / [docs/acceptance-backend-M2.md](docs/acceptance-backend-M2.md) —— 后端 M2（队列 / 去重 / 熔断 / 限流 / 告警 / 提案与评审闭环）
 - [backend/README.md](backend/README.md) —— 后端启动、环境变量、接口与配置说明
 - [docs/ROADMAP-overall.md](docs/ROADMAP-overall.md) —— 整体方案排期（v0.9→v1.0 + 后端 M0–M3 + 文档/发布）
 - [docs/RUNBOOK-SELFCHECK.md](docs/RUNBOOK-SELFCHECK.md) —— 排障手册（自检 → 隔离 patch → 深度修复 → 清数据/重装）

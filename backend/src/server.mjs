@@ -4,11 +4,15 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAuditLog } from './audit.mjs';
+import { createAlertEngine } from './alerts.mjs';
 import { ConfigStore } from './config.mjs';
 import { createGithubAppClient } from './github.mjs';
 import { createHealthChecker } from './health.mjs';
 import { createLogger, resolveTraceId, TRACE_HEADER } from './log.mjs';
+import { createMemoryStore } from './memory.mjs';
 import { createMetrics } from './metrics.mjs';
+import { createProposalPipeline } from './pipeline.mjs';
+import { createTaskQueue } from './queue.mjs';
 import { validateWebhookEvent } from './validate.mjs';
 
 const PACKAGE_VERSION = JSON.parse(
@@ -85,7 +89,16 @@ export function createApp({
     githubEnv = env,
     webhookSecret = env.GITHUB_WEBHOOK_SECRET || '',
     auditLog,
-    githubClient
+    githubClient,
+    queue,
+    alerts,
+    alertSink,
+    memoryStore,
+    githubRateLimiter,
+    githubCircuitBreaker,
+    proposalGenerator,
+    proposalRateLimiter,
+    deferMs
 } = {}) {
     const paths = resolvePaths(env);
     const effectiveConfigPath = configPath || paths.configPath;
@@ -110,13 +123,51 @@ export function createApp({
             clock,
             logger: log
         });
+    const effectiveAlerts =
+        alerts ||
+        createAlertEngine({
+            now: () => clock().getTime(),
+            sink: alertSink || null,
+            logger: log
+        });
+    const effectiveQueue =
+        queue ||
+        createTaskQueue({
+            filePath: path.join(effectiveDataDir, 'queue', 'queue.json'),
+            now: () => clock().getTime(),
+            logger: log
+        });
+    const effectiveMemoryStore =
+        memoryStore ||
+        createMemoryStore({
+            filePath: path.join(effectiveMemoryDir, 'index.jsonl'),
+            metrics: metricsRegistry,
+            clock,
+            logger: log
+        });
     const effectiveGithubClient =
         githubClient ||
         createGithubAppClient({
             env: githubEnv,
             now: () => clock().getTime(),
-            logger: log
+            logger: log,
+            rateLimiter: githubRateLimiter,
+            circuitBreaker: githubCircuitBreaker,
+            onTokenIssued: (expiresAtMs) => effectiveAlerts.record('github_token', { expiresAtMs })
         });
+    const effectivePipeline = createProposalPipeline({
+        queue: effectiveQueue,
+        generator: proposalGenerator || null,
+        github: effectiveGithubClient,
+        audit: effectiveAuditLog,
+        metrics: metricsRegistry,
+        alerts: effectiveAlerts,
+        config: loadedConfig,
+        logger: log,
+        rateLimiter: proposalRateLimiter || null,
+        ...(deferMs !== undefined ? { deferMs } : {}),
+        now: () => clock().getTime()
+    });
     const health = createHealthChecker({
         version,
         startedAt: startedAtMs,
@@ -206,6 +257,7 @@ export function createApp({
                     rawBody = await readRawBody(req, MAX_WEBHOOK_BYTES);
                 } catch (error) {
                     if (error?.code === 'BODY_TOO_LARGE') {
+                        effectiveAlerts.record('webhook_error', { reason: 'BODY_TOO_LARGE', traceId });
                         statusCode = 413;
                         sendJson(res, 413, {
                             error: {
@@ -232,6 +284,7 @@ export function createApp({
                     return;
                 }
                 if (!verifyWebhookSignature(webhookSecret, rawBody, req.headers['x-hub-signature-256'])) {
+                    effectiveAlerts.record('webhook_error', { reason: 'INVALID_SIGNATURE', traceId });
                     statusCode = 401;
                     sendJson(res, 401, {
                         error: { code: 'INVALID_SIGNATURE', message: 'Webhook 签名校验失败', traceId }
@@ -242,6 +295,7 @@ export function createApp({
                 try {
                     payload = JSON.parse(rawBody.toString('utf8'));
                 } catch {
+                    effectiveAlerts.record('webhook_error', { reason: 'INVALID_JSON', traceId });
                     statusCode = 400;
                     sendJson(res, 400, {
                         error: {
@@ -256,6 +310,10 @@ export function createApp({
                 const event = req.headers['x-github-event'];
                 const validation = validateWebhookEvent(event, payload);
                 if (!validation.ok) {
+                    effectiveAlerts.record('webhook_error', {
+                        reason: validation.errors[0].code,
+                        traceId
+                    });
                     statusCode = 400;
                     sendJson(res, 400, {
                         error: {
@@ -306,6 +364,15 @@ export function createApp({
                     prNumber,
                     sender
                 });
+                let reviewResult = { handled: false };
+                try {
+                    reviewResult = effectivePipeline.handleReviewEvent({ event, action, payload, traceId });
+                } catch (error) {
+                    log.error('webhook.pipeline_failed', { traceId, error });
+                }
+                if (reviewResult?.handled) {
+                    log.info('webhook.handled', { traceId, kind: reviewResult.kind });
+                }
                 statusCode = 202;
                 sendJson(res, 202, {
                     accepted: true,
@@ -314,7 +381,8 @@ export function createApp({
                     action,
                     deliveryId,
                     repo,
-                    prNumber
+                    prNumber,
+                    handled: reviewResult?.handled ? reviewResult.kind : null
                 });
                 return;
             }
@@ -346,6 +414,10 @@ export function createApp({
         health,
         auditLog: effectiveAuditLog,
         githubClient: effectiveGithubClient,
+        queue: effectiveQueue,
+        alerts: effectiveAlerts,
+        memoryStore: effectiveMemoryStore,
+        pipeline: effectivePipeline,
         paths: {
             configPath: effectiveConfigPath,
             dataDir: effectiveDataDir,

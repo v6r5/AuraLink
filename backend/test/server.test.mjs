@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createAlertEngine } from '../src/alerts.mjs';
 import { verifyAuditLog } from '../src/audit.mjs';
 import { createDefaultConfig } from '../src/config.mjs';
 import { createLogger, isValidTraceId } from '../src/log.mjs';
@@ -342,6 +343,124 @@ test('/health 的 github 项使用注入的连通性检查结果', async () => {
         assert.equal(body.status, 'ok');
         assert.equal(body.checks.github.status, 'ok');
         assert.equal(body.checks.github.detail, 'mocked connectivity');
+    } finally {
+        await server.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('Webhook 评审/CI 事件：写审计、指标、入跟进队列；重复评审去重', async () => {
+    const { dir, configPath } = fixture();
+    const secret = 'whsec_review';
+    const server = await startServer({
+        port: 0,
+        configPath,
+        dataDir: dir,
+        env: { GITHUB_WEBHOOK_SECRET: secret },
+        githubEnv: {},
+        logger: createLogger({ level: 'error', stream: logCollector() })
+    });
+    const sign = (body) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+    const send = (event, payload, delivery = 'del-1') => {
+        const raw = JSON.stringify(payload);
+        return fetch(`${server.url}/github/webhook`, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                'x-github-event': event,
+                'x-github-delivery': delivery,
+                'x-hub-signature-256': sign(raw),
+                'x-trace-id': 'trace-review-01'
+            },
+            body: raw
+        });
+    };
+    try {
+        const reviewPayload = {
+            action: 'submitted',
+            review: { id: 501, state: 'changes_requested', body: '请补充测试' },
+            pull_request: { number: 11, head: { ref: 'auto/ai-fix-1' } },
+            sender: { login: 'alice' }
+        };
+        const res = await send('pull_request_review', reviewPayload);
+        assert.equal(res.status, 202);
+        const body = await res.json();
+        assert.equal(body.handled, 'changes_requested');
+        assert.equal(server.metrics.snapshot().counters.pr_review_request_changes_total, 1);
+        const queueItems = server.queue.list();
+        assert.equal(queueItems.length, 1);
+        assert.equal(queueItems[0].sourceType, 'review');
+        assert.equal(queueItems[0].payload.prNumber, 11);
+
+        const duplicate = await send('pull_request_review', reviewPayload, 'del-2');
+        assert.equal(duplicate.status, 202);
+        assert.equal(server.queue.list().length, 1);
+
+        const ciPayload = {
+            action: 'completed',
+            workflow_run: { id: 77, name: 'CI', conclusion: 'failure', head_branch: 'auto/ai-fix-1' },
+            sender: { login: 'github-actions' }
+        };
+        const ci = await send('workflow_run', ciPayload, 'del-3');
+        assert.equal(ci.status, 202);
+        assert.equal(server.metrics.snapshot().counters.ci_failed_total, 1);
+
+        const audit = server.auditLog.list(50).map((entry) => entry.action);
+        assert.deepEqual(audit, [
+            'webhook.received',
+            'review.changes_requested',
+            'webhook.received',
+            'webhook.received',
+            'ci.failed'
+        ]);
+        assert.equal(server.auditLog.verify().ok, true);
+
+        const metrics = await (await fetch(`${server.url}/metrics`)).json();
+        assert.equal(metrics.counters.pr_review_request_changes_total, 1);
+        assert.equal(metrics.counters.ci_failed_total, 1);
+
+        // 推进队列：生成器缺省时 processNext 明确报错，不产生假 PR
+        await assert.rejects(() => server.pipeline.processNext(), /proposalGenerator/);
+    } finally {
+        await server.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('Webhook 错误累积触发告警（可插拔 sink）', async () => {
+    const { dir, configPath } = fixture();
+    const sent = [];
+    const alerts = createAlertEngine({
+        thresholds: { prFailed: 3, webhookErrors: 2, scanErrors: 5 },
+        cooldownMs: 0,
+        now: () => 1000,
+        sink: (alert) => sent.push(alert)
+    });
+    const server = await startServer({
+        port: 0,
+        configPath,
+        dataDir: dir,
+        env: { GITHUB_WEBHOOK_SECRET: 'whsec_alert' },
+        githubEnv: {},
+        alerts,
+        logger: createLogger({ level: 'error', stream: logCollector() })
+    });
+    try {
+        for (let i = 0; i < 2; i += 1) {
+            const res = await fetch(`${server.url}/github/webhook`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'x-github-event': 'pull_request',
+                    'x-hub-signature-256': `sha256=${'0'.repeat(64)}`
+                },
+                body: '{}'
+            });
+            assert.equal(res.status, 401);
+        }
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].type, 'webhook_dropped');
+        assert.equal(sent[0].detail.count, 2);
     } finally {
         await server.close();
         rmSync(dir, { recursive: true, force: true });
