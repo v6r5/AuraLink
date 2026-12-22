@@ -40,6 +40,9 @@ import dev.auralink.data.FeedbackTicket
 import dev.auralink.data.NotificationItem
 import dev.auralink.data.KnowledgeBase
 import dev.auralink.data.KnowledgeBaseDetail
+import dev.auralink.data.KnowledgeDocument
+import dev.auralink.data.ProjectDetail
+import dev.auralink.data.AgentDetail
 import dev.auralink.data.PluginInfo
 import dev.auralink.data.BackupInfo
 import dev.auralink.data.SecurityItem
@@ -179,6 +182,12 @@ data class UiState(
     val knowledgeView: LoadState<List<KnowledgeBase>> = LoadState.Idle,
     /** v0.19 知识库详情只读。 */
     val kbDetail: LoadState<KnowledgeBaseDetail?> = LoadState.Idle,
+    /** v0.24 KB-003 知识库文档列表只读。 */
+    val kbDocsView: LoadState<List<KnowledgeDocument>> = LoadState.Idle,
+    /** v0.24 PROJ-002 项目详情只读（Ready.value 可为 null 表示无详情）。 */
+    val projectDetail: LoadState<ProjectDetail?> = LoadState.Idle,
+    /** v0.24 AGENT-002 智能体详情只读（Ready.value 可为 null 表示无详情）。 */
+    val agentDetail: LoadState<AgentDetail?> = LoadState.Idle,
     /** v0.20 插件只读投影（适配层先行）。 */
     val pluginsView: LoadState<List<PluginInfo>> = LoadState.Idle,
     /** v0.21 备份只读投影（适配层先行）。 */
@@ -306,7 +315,9 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var emotionJob: Job? = null
     private var modelsJob: Job? = null
     private var agentsJob: Job? = null
+    private var agentDetailJob: Job? = null
     private var projectsJob: Job? = null
+    private var projectDetailJob: Job? = null
     private var maintenanceJob: Job? = null
     private var storageJob: Job? = null
     private var chatsJob: Job? = null
@@ -314,6 +325,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var feedbackComposeKey: String? = null
     private var notificationsJob: Job? = null
     private var knowledgeJob: Job? = null
+    private var kbDocsJob: Job? = null
     private var pluginsJob: Job? = null
     private var backupsJob: Job? = null
     private var securityJob: Job? = null
@@ -1655,6 +1667,34 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.24 AGENT-002 智能体详情只读：能力未就绪即显示原因，不发请求。 */
+    fun loadAgentDetail(id: String) {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "agents", "智能体")
+        if (gate != null) { _state.update { it.copy(agentDetail = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(agentDetail = LoadState.Loading) }
+        agentDetailJob?.cancel()
+        agentDetailJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchAgentDetail(id) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(agentDetail = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
+    /** v0.24 PROJ-002 项目详情只读：能力未就绪即显示原因，不发请求。 */
+    fun loadProjectDetail(id: String) {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "projects", "项目")
+        if (gate != null) { _state.update { it.copy(projectDetail = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(projectDetail = LoadState.Loading) }
+        projectDetailJob?.cancel()
+        projectDetailJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchProjectDetail(id) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(projectDetail = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
     /** v0.13 只读运维投影：能力未就绪即显示原因，不发请求。 */
     fun loadMaintenance() {
         val snapshot = _state.value
@@ -1889,6 +1929,20 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
             val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchKnowledgeBaseDetail(id) }
             if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
             _state.update { it.copy(kbDetail = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
+    /** v0.24 KB-003 知识库文档列表只读：能力未就绪即显示原因，不发请求。 */
+    fun loadKnowledgeDocuments(kbId: String) {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "knowledge", "知识库")
+        if (gate != null) { _state.update { it.copy(kbDocsView = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(kbDocsView = LoadState.Loading) }
+        kbDocsJob?.cancel()
+        kbDocsJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchKnowledgeDocuments(kbId) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(kbDocsView = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
         }
     }
 
