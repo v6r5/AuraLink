@@ -302,6 +302,8 @@ data class FeedbackTicket(
 
 data class FeedbackCreateResult(val id: String, val status: String? = null)
 
+data class CommentResult(val commentId: String)
+
 // ---------- v0.18 通知只读（adapter-first） ----------
 
 data class NotificationItem(
@@ -510,6 +512,14 @@ class HostApi(
     /** v0.18 通知列表只读（能力 notifications；适配层先行）。 */
     fun fetchNotifications(): ApiResult<List<NotificationItem>> =
         get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
+
+    /** v0.17 FB-009 追加反馈评论（写；需 Idempotency-Key；适配层先行）。 */
+    fun postFeedbackComment(ticketId: String, text: String, idempotencyKey: String): ApiResult<CommentResult> =
+        post(
+            url = "$baseUrl$ADAPTER_PREFIX/feedback/tickets/" + encodePathSegment(ticketId) + "/comments",
+            body = JSONObject().put("text", text),
+            idempotencyKey = idempotencyKey
+        ) { data, _ -> CommentResult(commentId = data.optString("commentId", "").ifBlank { data.optString("id", "") }) }
 
     /** v0.17 反馈详情只读（能力 feedback；适配层先行）。 */
     fun fetchFeedbackDetail(id: String): ApiResult<FeedbackDetail> =

@@ -1795,6 +1795,24 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v0.17 FB-009 追加评论（写；VM 幂等键）。 */
+    fun addFeedbackComment(ticketId: String, text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) { _state.update { it.copy(feedbackMessage = "评论不能为空") }; return }
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "feedback", "反馈")
+        if (gate != null) { _state.update { it.copy(feedbackMessage = gate) }; return }
+        val key = newIdempotencyKey("comment")
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).postFeedbackComment(ticketId, t, key) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> _state.update { it.copy(feedbackMessage = "已评论：" + result.value.commentId) }
+                is ApiResult.Failure -> _state.update { it.copy(feedbackMessage = result.displayMessage()) }
+            }
+        }
+    }
+
     /** v0.18 通知只读投影：能力未就绪即显示原因，不发请求。 */
     fun loadNotifications() {
         val snapshot = _state.value

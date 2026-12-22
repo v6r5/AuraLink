@@ -174,7 +174,8 @@ fun HomeScreen(
     onSubmitFeedback: (String, String, String) -> Unit = { _, _, _ -> },
     onOpenFeedbackDetail: (String) -> Unit = {},
     onExportDiagnostics: (String) -> Unit = {},
-    onRefreshNotifications: () -> Unit = {}
+    onRefreshNotifications: () -> Unit = {},
+    onAddComment: (String, String) -> Unit = { _, _ -> }
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -324,7 +325,8 @@ fun HomeScreen(
                 onSubmitFeedback = onSubmitFeedback,
                 onOpenFeedbackDetail = onOpenFeedbackDetail,
                 onExportDiagnostics = onExportDiagnostics,
-                onRefreshNotifications = onRefreshNotifications
+                onRefreshNotifications = onRefreshNotifications,
+                onAddComment = onAddComment
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -395,7 +397,8 @@ private fun ConnectedContent(
     onSubmitFeedback: (String, String, String) -> Unit,
     onOpenFeedbackDetail: (String) -> Unit,
     onExportDiagnostics: (String) -> Unit,
-    onRefreshNotifications: () -> Unit
+    onRefreshNotifications: () -> Unit,
+    onAddComment: (String, String) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -530,6 +533,7 @@ private fun ConnectedContent(
                     onExportDiagnostics = onExportDiagnostics,
                     notificationsView = state.notificationsView,
                     onRefreshNotifications = onRefreshNotifications,
+                    onAddComment = onAddComment,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1610,6 +1614,7 @@ private fun MineTab(
     feedbackSubmitBusy: Boolean,
     feedbackMessage: String?,
     onSubmitFeedback: (String, String, String) -> Unit,
+    onAddComment: (String, String) -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     diagnosticsExportMessage: String?,
@@ -1774,7 +1779,7 @@ private fun MineTab(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (detailDialogOpen) {
-                FeedbackDetailDialog(feedbackDetail) { detailDialogOpen = false }
+                FeedbackDetailDialog(feedbackDetail, { detailDialogOpen = false }, onAddComment)
             }
             Spacer(Modifier.height(8.dp))
             if (!composing) {
@@ -2716,7 +2721,7 @@ private fun <T> ReadOnlyRows(
 
 /** v0.17 反馈详情对话框：四态（加载中/失败/未找到/已加载）。 */
 @Composable
-private fun FeedbackDetailDialog(detail: LoadState<FeedbackDetail?>, onDismiss: () -> Unit) {
+private fun FeedbackDetailDialog(detail: LoadState<FeedbackDetail?>, onDismiss: () -> Unit, onAddComment: (String, String) -> Unit = { _, _ -> }) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
@@ -2738,12 +2743,16 @@ private fun FeedbackDetailDialog(detail: LoadState<FeedbackDetail?>, onDismiss: 
                     if (d == null) {
                         Text("未找到该反馈", style = MaterialTheme.typography.bodySmall)
                     } else {
+                        var comment by remember { mutableStateOf("") }
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("标题：" + (d.title ?: d.id), style = MaterialTheme.typography.bodyMedium)
                             Text("类型：" + (d.type ?: "—"), style = MaterialTheme.typography.bodySmall)
                             Text("状态：" + (d.status ?: "—"), style = MaterialTheme.typography.bodySmall)
                             Text("严重度：" + (d.severity ?: "—"), style = MaterialTheme.typography.bodySmall)
                             Text("描述：" + (d.description ?: "—"), style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(value = comment, onValueChange = { comment = it }, label = { Text("补充评论") }, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = { onAddComment(d.id, comment) }, enabled = comment.isNotBlank()) { Text("发送评论") }
                         }
                     }
                 }

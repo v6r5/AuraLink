@@ -218,6 +218,7 @@ export function createAdapterHandler(options = {}) {
     const feedbackCreateProvider = services.feedbackProvider && typeof services.feedbackProvider.create === 'function' ? services.feedbackProvider : null;
     // v0.17 附件上传 / 诊断导出（adapter-first）
     const feedbackAttachProvider = services.feedbackProvider && typeof services.feedbackProvider.attach === 'function' ? services.feedbackProvider : null;
+    const feedbackCommentProvider = services.feedbackProvider && typeof services.feedbackProvider.addComment === 'function' ? services.feedbackProvider : null;
     const diagnosticsProvider = services.diagnosticsProvider && typeof services.diagnosticsProvider.export === 'function' ? services.diagnosticsProvider : null;
     // v0.13 files：宿主声明允许根（供 App 知道可列哪些根；无则空数组，不伪造）
     const filesProvider = services.filesProvider && typeof services.filesProvider.list === 'function'
@@ -719,6 +720,35 @@ export function createAdapterHandler(options = {}) {
         const attachmentId = created && firstNonEmptyString(created.attachmentId, created.id);
         if (attachmentId === undefined) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '宿主未返回附件标识');
         const payload = envelope({ attachmentId }, availability('ready', [], 'feedbackProvider'));
+        remember(key, fingerprint, 201, payload);
+        return send(res, 201, payload);
+    };
+
+    const handleFeedbackComment = async (req, res, scope, ticketId) => {
+        if (rejectScope(res, scope)) return;
+        if (!feedbackCommentProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主未接入反馈评论提供方', { reason: 'NO_PROVIDER' });
+        }
+        const key = requireIdempotency(req, res);
+        if (!key) return;
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (error) { return sendError(res, 400, 'VALIDATION_FAILED', error.message, { reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY' }); }
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text) return sendError(res, 400, 'VALIDATION_FAILED', 'text 必填', { reason: 'TEXT_REQUIRED' });
+        if (text.length > 2000) return sendError(res, 400, 'VALIDATION_FAILED', 'text 超过 2000 字', { reason: 'TEXT_TOO_LONG' });
+        const fingerprint = fingerprintOf({ endpoint: 'POST /feedback/comments', ticketId, text });
+        if (replay(res, key, fingerprint)) return;
+        let created;
+        try { created = await feedbackCommentProvider.addComment({ ticketId, text }); }
+        catch (error) {
+            const code = error && error.code;
+            if (code === 'NOT_FOUND') return sendError(res, 404, 'NOT_FOUND', '反馈单不存在');
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '追加评论失败', { reason: code || 'UPSTREAM_ERROR' });
+        }
+        const commentId = created && firstNonEmptyString(created.commentId, created.id);
+        if (commentId === undefined) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '宿主未返回评论标识');
+        const payload = envelope({ commentId }, availability('ready', [], 'feedbackProvider'));
         remember(key, fingerprint, 201, payload);
         return send(res, 201, payload);
     };
@@ -1840,6 +1870,12 @@ export function createAdapterHandler(options = {}) {
             // 4) 写路径（v0.3）：派活与任务动作
             if (method === 'POST' && path === '/feedback/tickets') {
                 return handleFeedbackCreate(req, res, scope);
+            }
+            if (method === 'POST' && /^\/feedback\/tickets\/[^/]+\/comments$/.test(path)) {
+                let cid;
+                try { cid = decodeURIComponent(path.slice('/feedback/tickets/'.length, -'/comments'.length)); }
+                catch { return sendError(res, 400, 'VALIDATION_FAILED', '反馈单号编码非法'); }
+                return handleFeedbackComment(req, res, scope, cid);
             }
             if (method === 'POST' && path === '/feedback/attachments') {
                 return handleFeedbackAttach(req, res, scope);
