@@ -147,7 +147,7 @@ function capabilityTable(checkedAt, supported, writable = new Set(), unavailable
     };
     const table = build(CAPABILITY_DEFS);
     // 适配层先行能力（契约 v1.1 待收编）：契约 CAPABILITY_DEFS 未含的键恒发出，缺 provider 时 unavailable+NO_PROVIDER。
-    for (const key of ['chats', 'feedback']) {
+    for (const key of ['chats', 'feedback', 'notifications']) {
         if (table[key]) continue;
         const ready = supported.has(key);
         table[key] = {
@@ -213,6 +213,8 @@ export function createAdapterHandler(options = {}) {
     const chatsProvider = pickReadonlyProvider(services.chatsProvider);
     // v0.17：反馈/工单只读（适配层先行，待契约 v1.1 收编）
     const feedbackProvider = pickReadonlyProvider(services.feedbackProvider);
+    // v0.18：通知只读（适配层先行）
+    const notificationsProvider = pickReadonlyProvider(services.notificationsProvider);
     const feedbackCreateProvider = services.feedbackProvider && typeof services.feedbackProvider.create === 'function' ? services.feedbackProvider : null;
     // v0.17 附件上传 / 诊断导出（adapter-first）
     const feedbackAttachProvider = services.feedbackProvider && typeof services.feedbackProvider.attach === 'function' ? services.feedbackProvider : null;
@@ -263,6 +265,7 @@ export function createAdapterHandler(options = {}) {
         ['maintenance', maintenanceProvider]
         ,['chats', chatsProvider]
         ,['feedback', feedbackProvider]
+        ,['notifications', notificationsProvider]
     ]) {
         if (provider) {
             supported.add(key);
@@ -1429,6 +1432,27 @@ export function createAdapterHandler(options = {}) {
         return items.length > 0 ? { items } : null;
     };
 
+    const normalizeNotifications = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const id = firstNonEmptyString(item.id, item.notificationId);
+            if (id === undefined) continue;
+            const one = { id };
+            const title = nonEmptyString(item.title);
+            if (title !== undefined) one.title = title;
+            const body = nonEmptyString(item.body);
+            if (body !== undefined) one.body = body;
+            if (typeof item.unread === 'boolean') one.unread = item.unread;
+            const createdAt = iso(item.createdAt ?? item.at);
+            if (createdAt !== undefined) one.createdAt = createdAt;
+            items.push(one);
+        }
+        return items.length > 0 ? { items } : null;
+    };
+
     const readonlyRoutes = [
         {
             path: '/memory',
@@ -1506,6 +1530,13 @@ export function createAdapterHandler(options = {}) {
             label: '反馈',
             provider: feedbackProvider,
             normalize: normalizeFeedbackTickets
+        },
+        {
+            path: '/notifications',
+            key: 'notifications',
+            label: '通知',
+            provider: notificationsProvider,
+            normalize: normalizeNotifications
         }
     ];
 

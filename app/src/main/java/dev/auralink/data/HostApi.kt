@@ -302,6 +302,16 @@ data class FeedbackTicket(
 
 data class FeedbackCreateResult(val id: String, val status: String? = null)
 
+// ---------- v0.18 通知只读（adapter-first） ----------
+
+data class NotificationItem(
+    val id: String,
+    val title: String? = null,
+    val body: String? = null,
+    val unread: Boolean? = null,
+    val createdAt: String? = null
+)
+
 data class FeedbackDetail(
     val id: String,
     val title: String? = null,
@@ -496,6 +506,10 @@ class HostApi(
     /** v0.17 反馈/工单列表只读（能力 feedback；适配层先行）。 */
     fun fetchFeedbackTickets(): ApiResult<List<FeedbackTicket>> =
         get("$baseUrl$ADAPTER_PREFIX/feedback/tickets") { data, _ -> parseFeedbackTickets(data) }
+
+    /** v0.18 通知列表只读（能力 notifications；适配层先行）。 */
+    fun fetchNotifications(): ApiResult<List<NotificationItem>> =
+        get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
 
     /** v0.17 反馈详情只读（能力 feedback；适配层先行）。 */
     fun fetchFeedbackDetail(id: String): ApiResult<FeedbackDetail> =
@@ -1203,6 +1217,21 @@ internal fun parseDiagnosticsExport(data: JSONObject): DiagnosticsExportResult =
     exportId = data.optString("exportId", "").ifBlank { data.optString("id", "") },
     status = data.optString("status", "").takeIf { it.isNotBlank() }
 )
+
+internal fun parseNotifications(data: JSONObject): List<NotificationItem> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "notificationId")
+        if (id.isBlank()) return@mapNotNull null
+        NotificationItem(
+            id = id,
+            title = obj.optString("title", "").takeIf { it.isNotBlank() },
+            body = obj.optString("body", "").takeIf { it.isNotBlank() },
+            unread = if (obj.has("unread") && !obj.isNull("unread")) obj.optBoolean("unread") else null,
+            createdAt = obj.optString("createdAt", "").takeIf { it.isNotBlank() }
+        )
+    }
+}
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {
     val status = json.optString("status", "")

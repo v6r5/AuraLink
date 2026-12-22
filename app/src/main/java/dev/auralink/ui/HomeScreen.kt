@@ -66,6 +66,7 @@ import dev.auralink.data.MaintenanceInfo
 import dev.auralink.data.ThemeMode
 import dev.auralink.data.ChatInfo
 import dev.auralink.data.FeedbackTicket
+import dev.auralink.data.NotificationItem
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.instanceBadge
 import androidx.compose.ui.unit.dp
@@ -172,7 +173,8 @@ fun HomeScreen(
     onRefreshFeedback: () -> Unit = {},
     onSubmitFeedback: (String, String, String) -> Unit = { _, _, _ -> },
     onOpenFeedbackDetail: (String) -> Unit = {},
-    onExportDiagnostics: (String) -> Unit = {}
+    onExportDiagnostics: (String) -> Unit = {},
+    onRefreshNotifications: () -> Unit = {}
 ) {
     val connection = state.connection
     val connected = connection as? Connection.Connected
@@ -321,7 +323,8 @@ fun HomeScreen(
                 onRefreshFeedback = onRefreshFeedback,
                 onSubmitFeedback = onSubmitFeedback,
                 onOpenFeedbackDetail = onOpenFeedbackDetail,
-                onExportDiagnostics = onExportDiagnostics
+                onExportDiagnostics = onExportDiagnostics,
+                onRefreshNotifications = onRefreshNotifications
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -391,7 +394,8 @@ private fun ConnectedContent(
     onRefreshFeedback: () -> Unit,
     onSubmitFeedback: (String, String, String) -> Unit,
     onOpenFeedbackDetail: (String) -> Unit,
-    onExportDiagnostics: (String) -> Unit
+    onExportDiagnostics: (String) -> Unit,
+    onRefreshNotifications: () -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -524,6 +528,8 @@ private fun ConnectedContent(
                     diagnosticsExportMessage = state.diagnosticsExportMessage,
                     onOpenFeedbackDetail = onOpenFeedbackDetail,
                     onExportDiagnostics = onExportDiagnostics,
+                    notificationsView = state.notificationsView,
+                    onRefreshNotifications = onRefreshNotifications,
                     onRefreshMaintenance = onRefreshMaintenance,
                     onSetThemeMode = onSetThemeMode,
                     frontMode = state.frontMode,
@@ -1609,6 +1615,8 @@ private fun MineTab(
     diagnosticsExportMessage: String?,
     onOpenFeedbackDetail: (String) -> Unit,
     onExportDiagnostics: (String) -> Unit,
+    notificationsView: LoadState<List<NotificationItem>>,
+    onRefreshNotifications: () -> Unit,
     onRefreshMaintenance: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     frontMode: FrontMode,
@@ -1713,6 +1721,12 @@ private fun MineTab(
             } else {
                 Text("无待发送操作", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+
+        SectionCard("通知（只读）") {
+            ReadOnlyRows("通知", notificationsView, onRefreshNotifications, label = { n ->
+                (n.title ?: n.id) + (if (n.unread == true) " •" else "")
+            })
         }
 
         SectionCard("语言与地区") {

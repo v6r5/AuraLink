@@ -131,7 +131,8 @@ class MainActivity : ComponentActivity() {
                             onRefreshFeedback = viewModel::loadFeedback,
                             onSubmitFeedback = viewModel::submitFeedback,
                             onOpenFeedbackDetail = viewModel::loadFeedbackDetail,
-                            onExportDiagnostics = viewModel::exportDiagnostics
+                            onExportDiagnostics = viewModel::exportDiagnostics,
+                            onRefreshNotifications = viewModel::loadNotifications
                             )
                         }
                     }
