@@ -226,6 +226,25 @@ data class UsageInfo(
     val updatedAt: String? = null
 )
 
+// ---------- v0.13 智能体 / 项目只读投影 ----------
+
+/** 智能体投影：契约 Agent 只保证 id；其余字段宿主给到才展示。 */
+data class AgentInfo(
+    val id: String,
+    val name: String? = null,
+    val status: String? = null,
+    val model: String? = null,
+    val currentTaskId: String? = null
+)
+
+/** 项目投影：契约 Project 只保证 id。 */
+data class ProjectInfo(
+    val id: String,
+    val name: String? = null,
+    val status: String? = null,
+    val updatedAt: String? = null
+)
+
 // ---------- v0.9 后端 /health 分项 ----------
 
 data class BackendCheck(
@@ -378,6 +397,14 @@ class HostApi(
     /** v0.11.2 用量与额度（能力 usage）。 */
     fun fetchUsage(): ApiResult<UsageInfo> =
         get("$baseUrl$ADAPTER_PREFIX/usage") { data, _ -> parseUsage(data) }
+
+    /** v0.13 智能体只读投影（能力 agents 非 ready 时调用方不应发请求）。 */
+    fun fetchAgents(): ApiResult<List<AgentInfo>> =
+        get("$baseUrl$ADAPTER_PREFIX/agents") { data, _ -> parseAgents(data) }
+
+    /** v0.13 项目只读投影（能力 projects）。 */
+    fun fetchProjects(): ApiResult<List<ProjectInfo>> =
+        get("$baseUrl$ADAPTER_PREFIX/projects") { data, _ -> parseProjects(data) }
 
     /** 事件流增量：cursor 传上次的 nextCursor；gap=true 时调用方必须全量重取。 */
     fun fetchEvents(cursor: String? = null, limit: Int? = null): ApiResult<EventPage> {
@@ -920,6 +947,35 @@ internal fun parseUsage(data: JSONObject): UsageInfo {
         unit = data.optString("unit", "").takeIf { it.isNotBlank() },
         updatedAt = data.optString("updatedAt", "").takeIf { it.isNotBlank() }
     )
+}
+
+internal fun parseAgents(data: JSONObject): List<AgentInfo> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "agentId")
+        if (id.isBlank()) return@mapNotNull null
+        AgentInfo(
+            id = id,
+            name = obj.optString("name", "").takeIf { it.isNotBlank() },
+            status = obj.optString("status", "").takeIf { it.isNotBlank() },
+            model = obj.firstString("model", "modelId").takeIf { it.isNotBlank() },
+            currentTaskId = obj.firstString("currentTaskId", "taskId").takeIf { it.isNotBlank() }
+        )
+    }
+}
+
+internal fun parseProjects(data: JSONObject): List<ProjectInfo> {
+    val items = data.optJSONArray("items")?.objects() ?: emptyList()
+    return items.mapNotNull { obj ->
+        val id = obj.firstString("id", "projectId")
+        if (id.isBlank()) return@mapNotNull null
+        ProjectInfo(
+            id = id,
+            name = obj.optString("name", "").takeIf { it.isNotBlank() },
+            status = obj.optString("status", "").takeIf { it.isNotBlank() },
+            updatedAt = obj.optString("updatedAt", "").takeIf { it.isNotBlank() }
+        )
+    }
 }
 
 internal fun parseBackendHealth(json: JSONObject): BackendHealth? {

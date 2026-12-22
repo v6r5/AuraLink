@@ -190,6 +190,9 @@ export function createAdapterHandler(options = {}) {
     const providersProvider = pickReadonlyProvider(services.providersProvider);
     const modelsProvider = pickReadonlyProvider(services.modelsProvider);
     const usageProvider = pickReadonlyProvider(services.usageProvider);
+    // v0.13：智能体 / 项目只读投影
+    const agentsProvider = pickReadonlyProvider(services.agentsProvider);
+    const projectsProvider = pickReadonlyProvider(services.projectsProvider);
     const modelSelectionProvider =
         services.modelSelectionProvider &&
         typeof services.modelSelectionProvider.get === 'function' &&
@@ -223,7 +226,9 @@ export function createAdapterHandler(options = {}) {
         ['emotion', emotionProvider],
         ['providers', providersProvider],
         ['models', modelsProvider],
-        ['usage', usageProvider]
+        ['usage', usageProvider],
+        ['agents', agentsProvider],
+        ['projects', projectsProvider]
     ]) {
         if (provider) {
             supported.add(key);
@@ -1124,6 +1129,48 @@ export function createAdapterHandler(options = {}) {
         return Object.keys(usage).length > 0 ? usage : null;
     };
 
+    const normalizeAgents = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const id = firstNonEmptyString(item.id, item.agentId);
+            if (id === undefined) continue;
+            const one = { id };
+            const name = nonEmptyString(item.name);
+            if (name !== undefined) one.name = name;
+            const status = nonEmptyString(item.status);
+            if (status !== undefined) one.status = status;
+            const model = firstNonEmptyString(item.model, item.modelId);
+            if (model !== undefined) one.model = model;
+            const currentTaskId = firstNonEmptyString(item.currentTaskId, item.taskId);
+            if (currentTaskId !== undefined) one.currentTaskId = currentTaskId;
+            items.push(one);
+        }
+        return items.length > 0 ? { items } : null;
+    };
+
+    const normalizeProjects = (raw) => {
+        const list = pickList(raw);
+        if (!list) return null;
+        const items = [];
+        for (const item of list) {
+            if (!isPlainObject(item)) continue;
+            const id = firstNonEmptyString(item.id, item.projectId);
+            if (id === undefined) continue;
+            const one = { id };
+            const name = nonEmptyString(item.name);
+            if (name !== undefined) one.name = name;
+            const status = nonEmptyString(item.status);
+            if (status !== undefined) one.status = status;
+            const updatedAt = iso(item.updatedAt);
+            if (updatedAt !== undefined) one.updatedAt = updatedAt;
+            items.push(one);
+        }
+        return items.length > 0 ? { items } : null;
+    };
+
     const readonlyRoutes = [
         {
             path: '/memory',
@@ -1166,6 +1213,20 @@ export function createAdapterHandler(options = {}) {
             label: '用量',
             provider: usageProvider,
             normalize: normalizeUsage
+        },
+        {
+            path: '/agents',
+            key: 'agents',
+            label: '智能体',
+            provider: agentsProvider,
+            normalize: normalizeAgents
+        },
+        {
+            path: '/projects',
+            key: 'projects',
+            label: '项目',
+            provider: projectsProvider,
+            normalize: normalizeProjects
         }
     ];
 

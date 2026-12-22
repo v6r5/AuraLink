@@ -52,6 +52,9 @@ export function apply(ctx, config = {}) {
     const modelsProvider = readInjected('modelsProvider') || config.modelsProvider;
     const usageProvider = readInjected('usageProvider') || config.usageProvider;
     const modelSelectionProvider = readInjected('modelSelectionProvider') || config.modelSelectionProvider;
+    // v0.13：智能体 / 项目只读投影
+    const agentsProvider = readInjected('agentsProvider') || config.agentsProvider;
+    const projectsProvider = readInjected('projectsProvider') || config.projectsProvider;
 
     const handler = createAdapterHandler({
         hostId: config.hostId || 'dsh-local',
@@ -70,6 +73,8 @@ export function apply(ctx, config = {}) {
             modelsProvider,
             usageProvider,
             modelSelectionProvider,
+            agentsProvider,
+            projectsProvider,
             // 写路径：派活 = 建会话 + 投提示词；停止 = 取消当前回合。
             sessionController: typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
         }
