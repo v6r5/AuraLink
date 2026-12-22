@@ -13,6 +13,8 @@ import dev.auralink.data.DispatchBrief
 import dev.auralink.data.BackendHealth
 import dev.auralink.data.BackendHealthClient
 import dev.auralink.data.EventFeed
+import dev.auralink.data.FileContent
+import dev.auralink.data.FileListPage
 import dev.auralink.data.HostApi
 import dev.auralink.data.HostHealth
 import dev.auralink.data.HostLine
@@ -194,6 +196,9 @@ data class UiState(
     val backupsView: LoadState<List<BackupInfo>> = LoadState.Idle,
     /** v0.22 安全只读投影（适配层先行）。 */
     val securityView: LoadState<List<SecurityItem>> = LoadState.Idle,
+    /** v0.25 文件浏览只读投影：目录列表 + 文件内容（adapter-first）。 */
+    val filesView: LoadState<FileListPage> = LoadState.Idle,
+    val fileContent: LoadState<FileContent?> = LoadState.Idle,
     /** v0.17 FB-003 反馈详情四态投影（Ready.value 可为 null 表示无详情）。 */
     val feedbackDetail: LoadState<FeedbackDetail?> = LoadState.Idle,
     /** v0.17 FB-007 附件上传回执/错误。 */
@@ -329,6 +334,8 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     private var pluginsJob: Job? = null
     private var backupsJob: Job? = null
     private var securityJob: Job? = null
+    private var filesJob: Job? = null
+    private var fileContentJob: Job? = null
     private var parkJob: Job? = null
     private val healthProbe = HealthProbe()
 
@@ -2008,6 +2015,34 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                     }
                 )
             }
+        }
+    }
+
+    /** v0.25 文件列表只读：能力 files 未就绪即显示原因，不发请求。 */
+    fun loadFiles(root: String, path: String = "") {
+        val connection = _state.value.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "files", "文件")
+        if (gate != null) { _state.update { it.copy(filesView = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(filesView = LoadState.Loading) }
+        filesJob?.cancel()
+        filesJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchFiles(root, path) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(filesView = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
+    /** v0.25 文件内容只读预览：能力 files 未就绪即显示原因，不发请求。 */
+    fun loadFileContent(root: String, path: String) {
+        val connection = _state.value.connection as? Connection.Connected ?: return
+        val gate = capabilityFailure(connection, "files", "文件")
+        if (gate != null) { _state.update { it.copy(fileContent = LoadState.Failed(gate)) }; return }
+        _state.update { it.copy(fileContent = LoadState.Loading) }
+        fileContentJob?.cancel()
+        fileContentJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).fetchFileContent(root, path) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(fileContent = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
         }
     }
 
