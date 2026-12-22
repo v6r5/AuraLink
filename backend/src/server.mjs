@@ -1,15 +1,45 @@
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAuditLog } from './audit.mjs';
 import { ConfigStore } from './config.mjs';
+import { createGithubAppClient } from './github.mjs';
 import { createHealthChecker } from './health.mjs';
 import { createLogger, resolveTraceId, TRACE_HEADER } from './log.mjs';
 import { createMetrics } from './metrics.mjs';
+import { validateWebhookEvent } from './validate.mjs';
 
 const PACKAGE_VERSION = JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8')
 ).version;
+
+const MAX_WEBHOOK_BYTES = 1024 * 1024;
+
+async function readRawBody(req, maxBytes) {
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of req) {
+        total += chunk.length;
+        if (total > maxBytes) {
+            const error = new Error('请求体过大');
+            error.code = 'BODY_TOO_LARGE';
+            throw error;
+        }
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+}
+
+function verifyWebhookSignature(secret, rawBody, header) {
+    if (typeof header !== 'string' || !header.startsWith('sha256=')) return false;
+    const expected = `sha256=${createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+    const given = Buffer.from(header);
+    const want = Buffer.from(expected);
+    if (given.length !== want.length) return false;
+    return timingSafeEqual(given, want);
+}
 
 export function resolvePaths(env = process.env) {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -52,7 +82,10 @@ export function createApp({
     metrics,
     clock = () => new Date(),
     startedAt,
-    githubEnv = env
+    githubEnv = env,
+    webhookSecret = env.GITHUB_WEBHOOK_SECRET || '',
+    auditLog,
+    githubClient
 } = {}) {
     const paths = resolvePaths(env);
     const effectiveConfigPath = configPath || paths.configPath;
@@ -70,13 +103,28 @@ export function createApp({
     const log = logger || createLogger({ level: loadedConfig.logging.level, clock });
     const metricsRegistry =
         metrics || createMetrics({ startedAt: startedAtMs, now: () => clock().getTime() });
+    const effectiveAuditLog =
+        auditLog ||
+        createAuditLog({
+            filePath: path.join(effectiveDataDir, 'audit', 'audit.jsonl'),
+            clock,
+            logger: log
+        });
+    const effectiveGithubClient =
+        githubClient ||
+        createGithubAppClient({
+            env: githubEnv,
+            now: () => clock().getTime(),
+            logger: log
+        });
     const health = createHealthChecker({
         version,
         startedAt: startedAtMs,
         now: () => clock().getTime(),
         getConfig: () => loadedConfig,
         memoryDir: effectiveMemoryDir,
-        githubEnv
+        githubEnv,
+        githubCheck: () => effectiveGithubClient.checkConnectivity()
     });
 
     async function handler(req, res) {
@@ -144,6 +192,133 @@ export function createApp({
                 return;
             }
 
+            if (pathname === '/github/webhook') {
+                if (method !== 'POST') {
+                    statusCode = 405;
+                    res.setHeader('allow', 'POST');
+                    sendJson(res, 405, {
+                        error: { code: 'METHOD_NOT_ALLOWED', message: '/github/webhook 只支持 POST', traceId }
+                    });
+                    return;
+                }
+                let rawBody;
+                try {
+                    rawBody = await readRawBody(req, MAX_WEBHOOK_BYTES);
+                } catch (error) {
+                    if (error?.code === 'BODY_TOO_LARGE') {
+                        statusCode = 413;
+                        sendJson(res, 413, {
+                            error: {
+                                code: 'VALIDATION_FAILED',
+                                message: 'Webhook 请求体超过 1MB',
+                                details: { reason: 'BODY_TOO_LARGE' },
+                                traceId
+                            }
+                        });
+                        return;
+                    }
+                    throw error;
+                }
+                if (!webhookSecret) {
+                    statusCode = 503;
+                    sendJson(res, 503, {
+                        error: {
+                            code: 'CAPABILITY_UNAVAILABLE',
+                            message: 'Webhook 未配置校验密钥',
+                            details: { reason: 'WEBHOOK_NOT_CONFIGURED' },
+                            traceId
+                        }
+                    });
+                    return;
+                }
+                if (!verifyWebhookSignature(webhookSecret, rawBody, req.headers['x-hub-signature-256'])) {
+                    statusCode = 401;
+                    sendJson(res, 401, {
+                        error: { code: 'INVALID_SIGNATURE', message: 'Webhook 签名校验失败', traceId }
+                    });
+                    return;
+                }
+                let payload;
+                try {
+                    payload = JSON.parse(rawBody.toString('utf8'));
+                } catch {
+                    statusCode = 400;
+                    sendJson(res, 400, {
+                        error: {
+                            code: 'VALIDATION_FAILED',
+                            message: 'Webhook 请求体不是合法 JSON',
+                            details: { reason: 'INVALID_JSON' },
+                            traceId
+                        }
+                    });
+                    return;
+                }
+                const event = req.headers['x-github-event'];
+                const validation = validateWebhookEvent(event, payload);
+                if (!validation.ok) {
+                    statusCode = 400;
+                    sendJson(res, 400, {
+                        error: {
+                            code: 'VALIDATION_FAILED',
+                            message: validation.errors[0].message,
+                            details: {
+                                reason: validation.errors[0].code,
+                                errors: validation.errors.slice(0, 10)
+                            },
+                            traceId
+                        }
+                    });
+                    return;
+                }
+                const action = typeof payload.action === 'string' ? payload.action : null;
+                const deliveryId =
+                    typeof req.headers['x-github-delivery'] === 'string'
+                        ? req.headers['x-github-delivery'].slice(0, 128)
+                        : null;
+                const repo =
+                    typeof payload.repository?.full_name === 'string'
+                        ? payload.repository.full_name
+                        : null;
+                const prNumber =
+                    payload.pull_request?.number ?? payload.issue?.number ?? null;
+                const sender = typeof payload.sender?.login === 'string' ? payload.sender.login : null;
+                try {
+                    effectiveAuditLog.append({
+                        actor: sender || 'github',
+                        action: 'webhook.received',
+                        object: `${event}${action ? `:${action}` : ''}${deliveryId ? ` · ${deliveryId}` : ''}`,
+                        detail: { traceId, event, action, deliveryId, repo, prNumber }
+                    });
+                } catch (error) {
+                    log.error('webhook.audit_failed', { traceId, error });
+                    statusCode = 500;
+                    sendJson(res, 500, {
+                        error: { code: 'INTERNAL', message: '审计日志写入失败', traceId }
+                    });
+                    return;
+                }
+                log.info('webhook.received', {
+                    traceId,
+                    event,
+                    action,
+                    deliveryId,
+                    repo,
+                    prNumber,
+                    sender
+                });
+                statusCode = 202;
+                sendJson(res, 202, {
+                    accepted: true,
+                    traceId,
+                    event,
+                    action,
+                    deliveryId,
+                    repo,
+                    prNumber
+                });
+                return;
+            }
+
             statusCode = 404;
             sendJson(res, 404, {
                 error: { code: 'NOT_FOUND', message: `未知路径：${pathname}`, traceId }
@@ -169,11 +344,14 @@ export function createApp({
         logger: log,
         metrics: metricsRegistry,
         health,
+        auditLog: effectiveAuditLog,
+        githubClient: effectiveGithubClient,
         paths: {
             configPath: effectiveConfigPath,
             dataDir: effectiveDataDir,
             memoryDir: effectiveMemoryDir,
-            historyDir: effectiveHistoryDir
+            historyDir: effectiveHistoryDir,
+            auditFile: effectiveAuditLog.filePath
         }
     };
 }

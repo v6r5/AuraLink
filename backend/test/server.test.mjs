@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { verifyAuditLog } from '../src/audit.mjs';
 import { createDefaultConfig } from '../src/config.mjs';
 import { createLogger, isValidTraceId } from '../src/log.mjs';
 import { COUNTER_NAMES } from '../src/metrics.mjs';
@@ -202,5 +204,146 @@ test('memory 不可用 → /health 返回 503；非法配置启动失败', async
         );
     } finally {
         rmSync(bad, { recursive: true, force: true });
+    }
+});
+
+test('POST /github/webhook：HMAC 验签、恶意 payload 拒绝、写哈希链审计', async () => {
+    const { dir, configPath } = fixture();
+    const stream = logCollector();
+    const secret = 'whsec_test';
+    const server = await startServer({
+        port: 0,
+        configPath,
+        dataDir: dir,
+        env: { GITHUB_WEBHOOK_SECRET: secret },
+        githubEnv: {},
+        logger: createLogger({ level: 'debug', stream })
+    });
+    const sign = (body) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+    const send = (raw, { event = 'pull_request', signature = sign(raw), delivery = 'del-1', traceId = 'trace-webhook-01' } = {}) =>
+        fetch(`${server.url}/github/webhook`, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                'x-github-event': event,
+                'x-github-delivery': delivery,
+                ...(signature ? { 'x-hub-signature-256': signature } : {}),
+                'x-trace-id': traceId
+            },
+            body: raw
+        });
+    try {
+        const payload = {
+            action: 'opened',
+            pull_request: {
+                number: 7,
+                title: 'feat: demo',
+                body: 'hello',
+                head: { ref: 'auto/ai-fix-1' },
+                base: { ref: 'main' }
+            },
+            repository: { full_name: 'v6r5/AuraLink' },
+            sender: { login: 'alice' }
+        };
+        const raw = JSON.stringify(payload);
+        const ok = await send(raw);
+        assert.equal(ok.status, 202);
+        assert.equal(ok.headers.get('x-trace-id'), 'trace-webhook-01');
+        const body = await ok.json();
+        assert.equal(body.accepted, true);
+        assert.equal(body.event, 'pull_request');
+        assert.equal(body.action, 'opened');
+        assert.equal(body.repo, 'v6r5/AuraLink');
+        assert.equal(body.prNumber, 7);
+
+        const auditPath = path.join(dir, 'audit', 'audit.jsonl');
+        const verified = verifyAuditLog(auditPath);
+        assert.equal(verified.ok, true);
+        assert.equal(verified.count, 1);
+        const entry = JSON.parse(readFileSync(auditPath, 'utf8').trim());
+        assert.equal(entry.action, 'webhook.received');
+        assert.equal(entry.actor, 'alice');
+        assert.equal(entry.detail.traceId, 'trace-webhook-01');
+
+        const webhookLog = stream.entries().find((item) => item.event === 'webhook.received');
+        assert.equal(webhookLog.traceId, 'trace-webhook-01');
+        assert.equal(webhookLog.repo, 'v6r5/AuraLink');
+
+        const badSig = await send(raw, { signature: `sha256=${'0'.repeat(64)}` });
+        assert.equal(badSig.status, 401);
+        assert.equal((await badSig.json()).error.code, 'INVALID_SIGNATURE');
+
+        const missingSig = await send(raw, { signature: null });
+        assert.equal(missingSig.status, 401);
+
+        const evilRaw = JSON.stringify({ ...payload, files: [{ filename: '../../etc/passwd' }] });
+        const evil = await send(evilRaw, { traceId: 'trace-webhook-02' });
+        assert.equal(evil.status, 400);
+        const evilBody = await evil.json();
+        assert.equal(evilBody.error.code, 'VALIDATION_FAILED');
+        assert.equal(evilBody.error.details.reason, 'PATH_TRAVERSAL');
+
+        const badEvent = await send(raw, { event: 'Bad-Event' });
+        assert.equal(badEvent.status, 400);
+        assert.equal((await badEvent.json()).error.details.reason, 'INVALID_EVENT');
+
+        // 只有合法事件入审计，被拒请求不写
+        assert.equal(verifyAuditLog(auditPath).count, 1);
+
+        const get = await fetch(`${server.url}/github/webhook`);
+        assert.equal(get.status, 405);
+        assert.equal(get.headers.get('allow'), 'POST');
+    } finally {
+        await server.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('POST /github/webhook 未配置密钥 → 503 WEBHOOK_NOT_CONFIGURED', async () => {
+    const { dir, configPath } = fixture();
+    const server = await startServer({
+        port: 0,
+        configPath,
+        dataDir: dir,
+        env: {},
+        githubEnv: {},
+        logger: createLogger({ level: 'error', stream: logCollector() })
+    });
+    try {
+        const res = await fetch(`${server.url}/github/webhook`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request' },
+            body: '{}'
+        });
+        assert.equal(res.status, 503);
+        const body = await res.json();
+        assert.equal(body.error.details.reason, 'WEBHOOK_NOT_CONFIGURED');
+    } finally {
+        await server.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('/health 的 github 项使用注入的连通性检查结果', async () => {
+    const { dir, configPath } = fixture();
+    const server = await startServer({
+        port: 0,
+        configPath,
+        dataDir: dir,
+        env: {},
+        githubEnv: {},
+        githubClient: { checkConnectivity: async () => ({ status: 'ok', detail: 'mocked connectivity' }) },
+        logger: createLogger({ level: 'error', stream: logCollector() })
+    });
+    try {
+        const res = await fetch(`${server.url}/health`);
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.status, 'ok');
+        assert.equal(body.checks.github.status, 'ok');
+        assert.equal(body.checks.github.detail, 'mocked connectivity');
+    } finally {
+        await server.close();
+        rmSync(dir, { recursive: true, force: true });
     }
 });

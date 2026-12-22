@@ -10,6 +10,13 @@
 - 测试 21 条（config/log/health/metrics/server）；CI 新增 `backend` job；`backend/README.md` 记录启动、环境变量、端点与安全约束
 - 文档：新增 `docs/acceptance-backend-M0.md`，`docs/SPEC-backend-M0.md` 标记已实现
 
+### Backend M1（可观测与安全底座）
+- 新增 `src/audit.mjs` 追加式审计哈希链（seq/prevHash/hash，篡改可检出，损坏拒绝追加）与 `audit:verify` CLI
+- 新增 `src/github.mjs`：GitHub App JWT（RS256）→ installation token（缓存/刷新/超时/错误分类）；`/health` github 项改为真实连通性检查（失败 degraded + 原因码）
+- 新增 `POST /github/webhook`：HMAC-SHA256 验签、1MB 限制、输入校验、事件归一化、写审计链、返回 traceId；未配置密钥 503、坏签名 401、恶意 payload 400
+- 新增 `src/validate.mjs`（路径穿越/非法引用/原型污染/超深超长/NUL）与 `src/rules.mjs`（受保护路径+白名单、既有测试保护、仅格式化开关、大改动保护）
+- 后端测试 21 → **39**（audit 3、validate 4、rules 5、github 3、server 新增 3）；`docs/SPEC-backend-M1.md`、`docs/acceptance-backend-M1.md`
+
 ### Docs
 - README 版本状态对齐 v0.6.1：前端承载由「三模式」更正为「双模式（原生 / DSH 原生 Web）」，移除已下线的独立 SPA 描述，补齐 v0.4–v0.6 能力清单
 - `docs/STATUS.md` 补 2026-12-22 复验证据（构建 20s；JVM 27/27、契约 21/21、适配层 26/26；镜像 122 文件哈希一致）与 GitHub 远端修正记录（`v6r5/AuraLink`）

@@ -31,3 +31,6 @@ token.txt
 # 打包产物兜底（正常产物在 build/ 下）
 *.apk
 *.aab
+
+# 后端运行时数据（审计日志等）
+audit/

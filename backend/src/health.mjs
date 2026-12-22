@@ -124,14 +124,30 @@ export function createHealthChecker({
     now = () => Date.now(),
     getConfig,
     memoryDir,
-    githubEnv = process.env
+    githubEnv = process.env,
+    /** 可选：异步 GitHub 检查（M1 注入真实连通性探测）；未注入时用 M0 的本地凭证检查。 */
+    githubCheck = null
 } = {}) {
     async function check(traceId) {
+        let github;
+        if (typeof githubCheck === 'function') {
+            try {
+                github = await githubCheck(traceId);
+            } catch (error) {
+                github = {
+                    status: 'degraded',
+                    reason: 'UPSTREAM_ERROR',
+                    detail: error?.message || String(error)
+                };
+            }
+        } else {
+            github = checkGithub(githubEnv);
+        }
         const checks = {
             agent: checkAgent(startedAt, now),
             config: checkConfig(getConfig),
             memory: checkMemory(memoryDir),
-            github: checkGithub(githubEnv)
+            github
         };
         const critical = ['agent', 'config', 'memory'];
         const criticalFailed = critical.some((key) => checks[key].status === 'fail');
