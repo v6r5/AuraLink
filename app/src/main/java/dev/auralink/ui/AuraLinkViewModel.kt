@@ -373,10 +373,18 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         ensureTabLoaded()
     }
 
+    /** 宽屏（≥840dp）左侧栏折叠开关：240dp ↔ 72dp。 */
     fun toggleLeftSidebar() {
         val collapsed = !_state.value.sidebars.leftCollapsed
         uiPrefs.setLeftCollapsed(collapsed)
         _state.update { it.copy(sidebars = it.sidebars.copy(leftCollapsed = collapsed)) }
+    }
+
+    /** 中屏（600–839dp）左侧栏展开开关：默认 72dp 图标栏 ↔ 240dp（单独持久化）。 */
+    fun toggleMediumLeftSidebar() {
+        val expanded = !_state.value.sidebars.mediumLeftExpanded
+        uiPrefs.setMediumLeftExpanded(expanded)
+        _state.update { it.copy(sidebars = it.sidebars.copy(mediumLeftExpanded = expanded)) }
     }
 
     fun toggleRightSidebar() {
@@ -496,7 +504,29 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         detailJob?.cancel()
         store.clear()
         currentToken = ""
-        _state.value = UiState(screen = Screen.Connect, urlInput = "", tokenInput = "", connection = Connection.Idle)
+        _state.value = UiState(
+            screen = Screen.Connect,
+            urlInput = "",
+            tokenInput = "",
+            connection = Connection.Idle,
+            // 界面偏好不随连接清除：断开后重连仍保留侧栏折叠/前端承载/后端地址。
+            sidebars = uiPrefs.sidebars(),
+            frontMode = uiPrefs.frontMode(),
+            backendUrl = uiPrefs.backendUrl()
+        )
+    }
+
+    /**
+     * 重连/刷新成功后保留当前核心页（含筛选 query），子页回落到来源核心页；
+     * 避免刷新详情/筛选页时被无条件重置到 `/inbox`。
+     */
+    private fun preservedCoreRoute(nav: NavState): Route {
+        val current = nav.route
+        if (current is Route.Inbox || current is Route.Tasks) return current
+        val fromStack = nav.backStack.lastOrNull {
+            it is Route.Inbox || it is Route.Tasks || it is Route.Me
+        }
+        return fromStack ?: current.coreTab.rootRoute
     }
 
     // ---------- v0.2 只读投影 ----------
@@ -1195,7 +1225,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                             loadMoreError = null,
                             taskDetail = LoadState.Idle,
                             chat = ChatUi(),
-                            nav = NavState(route = it.nav.route.coreTab.rootRoute),
+                            nav = NavState(route = preservedCoreRoute(it.nav)),
                             events = EventFeed(),
                             hosts = store.hosts()
                         )

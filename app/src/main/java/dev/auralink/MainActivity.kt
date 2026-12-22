@@ -84,7 +84,13 @@ class MainActivity : ComponentActivity() {
                             onSwitchFrontMode = viewModel::switchFrontMode,
                             onChatTextChange = viewModel::onChatTextChange,
                             onSendChat = viewModel::sendChat,
-                            onFlushOutbox = viewModel::flushOutbox
+                            onFlushOutbox = viewModel::flushOutbox,
+                            onNavigateBack = viewModel::navigateBack,
+                            onOpenRoute = viewModel::openRoute,
+                            onOpenBackendHealth = viewModel::openBackendHealth,
+                            onToggleLeftSidebar = viewModel::toggleLeftSidebar,
+                            onToggleMediumLeftSidebar = viewModel::toggleMediumLeftSidebar,
+                            onToggleRightSidebar = viewModel::toggleRightSidebar
                             )
                         }
                     }

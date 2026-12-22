@@ -48,11 +48,12 @@
 - 扩展注册表 `ui/shell/FeatureRegistry.kt`：`FeatureModule` / `FeatureEntry`（SidebarNav/WorkbenchCard/ToolRow）/ 槽位与卡片上限 / 能力门禁（`CAPABILITY_UNAVAILABLE`、`CAPABILITY_NOT_READY:<key>:<status>`、`WRITE_SCOPE_REQUIRED`）/ 路由解析（Core/Extension/Unavailable/NotFound）/ `parentCore` 底栏归属；生产注册表为空，不预建业务页
 - 任务状态筛选 `ui/shell/TaskFilters.kt`（全部/运行中/已暂停/已完成/失败；live/persisted 映射；未知筛选精确匹配），侧栏计数与列表共用
 - 后端健康独立页 `/ops/backend-health`（「我的」保留入口按钮）；壳内 404 与扩展未注册/不可用原因码视图；`UiPrefs` 持久化左右侧栏折叠偏好
-- 单测：`RouteTest` 27、`FeatureRegistryTest` 17、`TaskFiltersTest` 7（JVM 44 → **95**）
+- 单测：`RouteTest` 29、`FeatureRegistryTest` 17、`TaskFiltersTest` 8（JVM 44 → **98**）
 
 ### Changed
 - `UiState` 以 `nav: NavState` 替代 `tab` / `selectedTaskId` / `auditOpen` 字段（三者改为路由派生属性）；ViewModel 新增 `openRoute` / `navigateBack` / `openBackendHealth` / `toggleLeftSidebar` / `toggleRightSidebar`；连接成功回到当前核心根路由并清栈
-- `HomeScreen` 移除旧 `Scaffold/TopAppBar/TabRow`，改为 `AppShell` + 按路由渲染；收件箱/任务支持筛选（无结果给「查看全部」）；全局降级/离线/Keystore 警告条在连接后所有路由顶部统一显示
+- `HomeScreen` 移除旧 `Scaffold/TopAppBar/TabRow`，改为 `AppShell` + 按路由渲染；收件箱/任务支持筛选（无结果给「查看全部」；`all` 归一化为全部；不可用时显示原因码而非空态）；全局降级/离线/Keystore 警告条在连接后所有路由顶部统一显示
+- 审查修复：刷新按路由分派且重连保留当前核心页/筛选；带 query 的核心根不算子页（不拦截返回，窄屏仍有 ☰）；模态抽屉选中即关闭、抽屉内「收起」即关闭；断点切换清空抽屉；抽屉内容加系统栏 insets；FAB 移入中间内容区不遮右栏；中屏左栏默认 72dp 图标栏；筛选计数/底栏角标仅在 availability ready 时给真实值；侧栏筛选不可用时置灰并显示原因码；断开连接保留界面偏好
 - versionCode 12 / versionName 0.10.1
 
 ### Docs

@@ -1,9 +1,9 @@
-# 状态（2026-12-22 · v0.10.0 + Backend M1）
+# 状态（2026-12-22 · v0.10.1 + Backend M2）
 
 ## 当前版本
 
-`v0.10.0-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计页 / 后端 `/health` 分项 + **token 迁 Android Keystore / 权限说明 / 依赖扫描**。
-APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 11 / 0.10.0-debug，10,283,679 B，sha256 `a070bd74…019f`，2026-12-22 全量重建产物）。
+`v0.10.1-debug` —— 只读投影 + 写路径（派活/停止/审批/对话）+ 多主机与本地审计 + **前端双模式（原生 / DSH 原生 Web）** + 前台健康探测 + 事件流增量刷新 + 审批队列 + traceId 全链路 / 本地审计页 / 后端 `/health` 分项 + token 迁 Android Keystore / 权限说明 / 依赖扫描 + **工具优先壳（双侧栏 + 路由返回栈 + 扩展注册表，UI-REDESIGN Phase 1–4）**。
+APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 12 / 0.10.1-debug，10,414,809 B，sha256 `61e42316…57124`，2026-12-22 本地构建产物）。
 
 ## 已完成
 
@@ -19,8 +19,9 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 11 / 0.10.0-debu
 - **v0.9「可观测打通」**：`HostApi` 请求带 `X-Trace-Id` 并解析响应头 traceId；适配层沿用/重生成 + 响应头回传 + 可选请求日志；local audit v2（`trace_id`，`ALTER TABLE` 保留旧记录）；本地审计只读页（类型/时间筛选 + 文本导出）；「我的」后端 `/health` 四项分项展示与地址持久化（见 `SPEC-v0.9.md` / `acceptance-v0.9.md`）
 - **v0.9 真机审核（2026-12-22）**：真机连接 Mock 宿主 `127.0.0.1:3999`（`--approvals`）+ 后端 `127.0.0.1:8787`；待审批队列、本地审计（trace/筛选/导出文本）、后端健康分项、审批决定、任务/事件流/对话回归均正常（用户确认「全部正常」；后端日志 `03:35:41 UTC GET /health 200 degraded traceId=0a858d82…`）
 - **v0.10「安全收口」**：token 迁 Android Keystore（TokenCipher AES-256-GCM + TokenVault AndroidKeyStore；旧 SQLite/SharedPreferences 明文自动迁移并清除；不可用降级内存 + 首页提示）；权限与隐私说明（连接页 + 我的）；`.github/dependabot.yml` 四个生态；见 `SPEC-v0.10.md` / `acceptance-v0.10.md`
+- **v0.10.1「工具优先壳」**（UI-REDESIGN-SHELL Phase 1–4）：`ui/shell/` 新增 `AppShell`（顶栏 + 固定 3 核心底栏 + 响应式左右侧栏/模态抽屉 + 折叠持久化）、`Route`/`NavState` 路由返回栈、`FeatureRegistry` 编译期扩展注册表（槽位/能力门禁/路由解析，生产为空不预建业务页）、`TaskFilters`；`UiState` 用 `nav` 替代 `tab`/`selectedTaskId`/`auditOpen`（派生属性兼容）；左侧栏（主机/派活/刷新/收件箱与任务筛选/审计/后端健康/扩展区）与右侧栏（主机状态/待办队列/任务上下文/最近活动/快捷运维）；后端健康独立页 `/ops/backend-health`、壳内 404；见 `SPEC-v0.10.1.md` / `acceptance-v0.10.1.md`
 - **适配层**：`/meta`、`/health`、`/tasks`、`/tasks/{id}`（会话映射）、`/events`（快照差分 + 游标）、`/approvals*`（注入提供方）、`POST /dispatch`（建会话 + 投提示词）、`POST /tasks/{id}/actions`（仅 stop = cancel）、`POST /tasks/{id}/messages`；Bearer 鉴权 + 版本协商 + 幂等回执 24h
-- **测试**：JVM 44/44、契约 22/22、适配层 31/31、后端 66/66
+- **测试**：JVM 98/98（含 Route 29 / FeatureRegistry 17 / TaskFilters 8）、契约 22/22、适配层 31/31、后端 66/66
 - **SDD 文档**：constitution、DECISIONS（D0–D12 + A1–A21 + O1–O8）、SPEC/acceptance v0.1–v0.8、plan v0.1–v0.3、tasks v0.1–v0.4、ADR 0001–0004、`DEPLOYMENT-GUIDE.md` / `UPGRADE-GUIDE.md` / `MAINTENANCE-CHECKLIST.md` / `GAP-BACKLOG.md` + `gaps/` 四分册、模板与 Issue/PR 模板
 - **构建**：本地工具链（JDK 17 + SDK 35 + Gradle 8.9 + qemu aapt2）可产 debug/release；CI（契约测试 + 单测 + APK）/ Release（tag 触发、签名可选、SHA256）
 
@@ -28,6 +29,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 11 / 0.10.0-debu
 
 - `tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL 53s，41 任务全量执行
 - JVM 单测 27/27；契约 21/21；适配层 26/26
+- **v0.10.1 全量验证（2026-12-22）**：`tools/build-android-local.sh :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL 41s（`--rerun-tasks` 全量重建）；JVM 98/98；契约 22/22、适配层 31/31、后端 66/66；APK 10,414,809 B，sha256 `61e42316…57124`
 - **v0.4 数据层**：SQLite `hosts/audit/outbox`（`LocalDb.kt`），旧 SharedPreferences 自动迁移；「我的」Tab 列主机并切换
 - 全量复跑（2026-12-22）：JVM 27/27、契约 21/21、适配层 26/26；`assembleDebug` BUILD SUCCESSFUL
 - APK 0.6.1：versionCode 7 / versionName 0.6.1-debug，10,218,143 B，sha256 `d495d4b69854066b589232f36cdecf4fdd04fc3fed5a3f8bfcc5486643a17227`；JVM 27/27、契约 21/21、适配层 26/26
@@ -45,19 +47,17 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 11 / 0.10.0-debu
 
 ## 等待用户
 
-1. GitHub 远端与凭据已就绪（`v6r5/AuraLink`，PAT 含 Contents: RW）；`main` 已推送，**v0.8 改动仍未提交**。
-2. 回一句「提交」→ 只提交本地；回「推」→ 提交后 `node tools/push-to-github.mjs "feat: v0.8 approvals"`，看 Actions 产物。
-3. 真机安装：手机文件管理器点 `/sdcard/dsh/dist/AuraLink-0.8.0-debug.apk`，或启动 Shizuku 后我用 `pm install`。
-4. （可选）备份 profile 并同意后，把 `adapters/auralink-host-adapter` 装进 DSH profile → 真机用 `http://127.0.0.1:3080` + 设备 token 连真实宿主，端到端验派活。
-5. 拍板 `DEPLOYMENT-GUIDE.md` 里的两项：**多 host 管理**与**扫码配对**是否进 v0.8（配对需契约 minor）。
+1. 真机安装 0.10.1 APK（`/sdcard/dsh/dist` 或本地产物），验收窄/中/宽屏双侧栏、抽屉与返回键、筛选、折叠持久化与明暗主题（本机 Shizuku 不可用，未自动安装）。
+2. 推送 GitHub：回「推」后按惯例提交并 `node tools/push-to-github.mjs`，看 Actions 产物。
+3. 下一里程碑 v0.11（记忆引擎 + 宠物域 P0）仍需先定记忆/宠物契约 minor 或 provider 注入方案（当前契约 v1 无 `/memory`、无宠物端点）。
+4. 若要继续做扩展业务页，先走 `FeatureRegistry` 注册并在 SPEC/ADR 定义能力依赖与 `parentCore`。
 
-## 下一步（v0.8 候选）
+## 下一步（v0.11 候选）
 
-- 多 host 管理（连接列表 + 切换 + 每 host 独立 token，O6）
-- 真机端到端验收：安装 0.8.0 连真实宿主/`dev-mock-host --approvals`，验证审批队列与事件流增量（`phone_sh` 当前不可用）
-- 任务详情四视图、DAG 只读与校验（契约已有 `POST /dag/validate`）
-- 桌宠 P0（页面内悬浮，情绪只投影 `dsh-world-core`）
-- token 迁 Android Keystore（A8/O3）
+- 记忆引擎（只读 + 导入导出）+ 适配层 `/memory` 接线（需契约 minor 或 provider 注入）
+- 宠物域 P0（小屋/表达/设置）作为 `FeatureModule id=pet, parentCore=ME` 接入 `/ext/pet/*`；页面内 2D 化身与 6 情绪投影（只投影 `dsh-world-core`，不伪造）
+- 真机端到端验收：安装 0.10.1 连真实宿主 / `dev-mock-host --approvals`
+- 后续：v0.11b–v0.11h（世界/记忆/生活/皮肤、多模态+模型余额、渠道、悬浮窗、浏览器桥接、对话体验、自动路由）按 `ROADMAP-overall.md`
 
 ## 关键默认值（可改）
 

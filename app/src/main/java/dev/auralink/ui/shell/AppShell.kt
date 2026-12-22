@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,7 +55,9 @@ data class ShellSummary(
     val offline: Boolean = false,
     val hostLabel: String? = null,
     val leftCollapsed: Boolean = false,
-    val rightCollapsed: Boolean = false
+    val rightCollapsed: Boolean = false,
+    /** 中屏左栏是否手动展开（默认 72dp 图标栏）。 */
+    val mediumLeftExpanded: Boolean = false
 )
 
 private enum class ShellDrawer { LEFT, RIGHT }
@@ -82,8 +86,8 @@ fun AppShell(
     onSelectTab: (CoreTab) -> Unit,
     onToggleLeft: () -> Unit,
     onToggleRight: () -> Unit,
-    leftSidebar: @Composable (collapsed: Boolean) -> Unit,
-    rightSidebar: @Composable (collapsed: Boolean) -> Unit,
+    leftSidebar: @Composable (collapsed: Boolean, onCollapse: () -> Unit, onDismiss: () -> Unit) -> Unit,
+    rightSidebar: @Composable (collapsed: Boolean, onCollapse: () -> Unit, onDismiss: () -> Unit) -> Unit,
     floatingActionButton: @Composable () -> Unit = {},
     content: @Composable () -> Unit
 ) {
@@ -92,9 +96,17 @@ fun AppShell(
         val compact = width < COMPACT_BREAKPOINT
         val expanded = width >= EXPANDED_BREAKPOINT
         var drawer by remember { mutableStateOf<ShellDrawer?>(null) }
+        // 中屏左栏默认折叠为 72dp 图标栏；宽屏使用持久化的折叠偏好。
+        val leftCollapsed = when {
+            compact -> false
+            expanded -> shell.leftCollapsed
+            else -> !shell.mediumLeftExpanded
+        }
 
         // 路由变化（点侧栏筛选/工具/任务）后自动关闭模态抽屉；核心页内切换不会残留抽屉。
         LaunchedEffect(shell.routeKey) { drawer = null }
+        // 屏幕宽度跨断点时清掉不再合法的抽屉，避免常驻侧栏与遮罩/模态抽屉并存。
+        LaunchedEffect(compact, expanded) { drawer = null }
 
         // 系统返回：先关抽屉，再退路由；核心根页不拦截。
         BackHandler(enabled = drawer != null || shell.canGoBack) {
@@ -112,7 +124,7 @@ fun AppShell(
                         navigationIcon = {
                             val label = when {
                                 shell.canGoBack -> "‹"
-                                compact || shell.leftCollapsed -> "☰"
+                                compact || leftCollapsed -> "☰"
                                 else -> "☰"
                             }
                             TextButton(
@@ -180,8 +192,7 @@ fun AppShell(
                         shell = shell,
                         onSelectTab = onSelectTab
                     )
-                },
-                floatingActionButton = floatingActionButton
+                }
             ) { padding ->
                 Box(
                     modifier = Modifier
@@ -191,9 +202,9 @@ fun AppShell(
                     Row(modifier = Modifier.fillMaxSize()) {
                         // 左侧栏：Compact 为抽屉，Medium/Expanded 常驻（可折叠成图标栏）。
                         if (!compact) {
-                            val railWidth = if (shell.leftCollapsed) LEFT_RAIL_WIDTH else LEFT_WIDTH
+                            val railWidth = if (leftCollapsed) LEFT_RAIL_WIDTH else LEFT_WIDTH
                             SidebarSurface(width = railWidth) {
-                                leftSidebar(shell.leftCollapsed)
+                                leftSidebar(leftCollapsed, onToggleLeft, {})
                             }
                             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
@@ -203,7 +214,17 @@ fun AppShell(
                                 .weight(1f)
                                 .fillMaxHeight()
                         ) {
-                            content()
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                content()
+                                // FAB 放在中间内容区内，避免 Expanded 下压住右侧栏。
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(16.dp)
+                                ) {
+                                    floatingActionButton()
+                                }
+                            }
                         }
 
                         // 右侧栏：仅 Expanded 常驻（可折叠成状态竖条）；Compact/Medium 走抽屉。
@@ -211,7 +232,7 @@ fun AppShell(
                             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             val railWidth = if (shell.rightCollapsed) RIGHT_RAIL_WIDTH else RIGHT_WIDTH
                             SidebarSurface(width = railWidth) {
-                                rightSidebar(shell.rightCollapsed)
+                                rightSidebar(shell.rightCollapsed, onToggleRight, {})
                             }
                         }
                     }
@@ -225,15 +246,15 @@ fun AppShell(
                     panelWidth = minOf(width * 0.86f, DRAWER_MAX_WIDTH),
                     onDismiss = { drawer = null }
                 ) {
-                    leftSidebar(false)
+                    leftSidebar(false, { drawer = null }, { drawer = null })
                 }
 
-                drawer == ShellDrawer.RIGHT -> ModalDrawerPanel(
+                !expanded && drawer == ShellDrawer.RIGHT -> ModalDrawerPanel(
                     alignment = Alignment.CenterEnd,
                     panelWidth = minOf(width * 0.86f, DRAWER_MAX_WIDTH),
                     onDismiss = { drawer = null }
                 ) {
-                    rightSidebar(false)
+                    rightSidebar(false, { drawer = null }, { drawer = null })
                 }
             }
         }
@@ -279,7 +300,13 @@ private fun ModalDrawerPanel(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 8.dp
         ) {
-            content()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.systemBars)
+            ) {
+                content()
+            }
         }
     }
 }

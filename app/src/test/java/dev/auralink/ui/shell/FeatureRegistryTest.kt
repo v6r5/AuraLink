@@ -415,7 +415,7 @@ class FeatureRegistryTest {
             CoreTab.TASKS,
             registry.coreTabFor(Route.Extension("task-mod"))
         )
-        assertEquals(CoreTab.TASKS, Route.Extension("task-mod").coreTab)
+        assertEquals("路由自身仍归属 ME", CoreTab.ME, Route.Extension("task-mod").coreTab)
         assertEquals(CoreTab.INBOX, registry.coreTabFor(Route.Extension("inbox-mod", "a/b")))
         assertEquals(
             "未注册扩展回落路由自身 coreTab",

@@ -126,12 +126,13 @@ object RouteCodec {
         return when {
             segments == listOf("inbox") -> {
                 val filter = query["filter"]
-                Route.Inbox(filter?.takeIf { it.isNotEmpty() })
+                // 路由表约定 all 与缺省等价（/inbox 与 /inbox?filter=all 都是「全部」）。
+                Route.Inbox(filter?.takeIf { it.isNotEmpty() && it != "all" })
             }
 
             segments == listOf("tasks") -> {
                 val status = query["status"]
-                Route.Tasks(status?.takeIf { it.isNotEmpty() })
+                Route.Tasks(status?.takeIf { it.isNotEmpty() && it != "all" })
             }
 
             segments.size == 2 && segments[0] == "tasks" && segments[1].isNotEmpty() ->
@@ -170,8 +171,9 @@ data class NavState(
     val route: Route = Route.Inbox(),
     val backStack: List<Route> = emptyList()
 ) {
+    /** 核心根路由（含带 query 的收件箱/任务筛选）不算子页，不拦截系统返回，也不显示返回箭头。 */
     val canGoBack: Boolean
-        get() = backStack.isNotEmpty() || route != route.coreTab.rootRoute
+        get() = backStack.isNotEmpty() || !route.isCoreRoot
 
     fun selectTab(tab: CoreTab): NavState = NavState(route = tab.rootRoute)
 
@@ -188,7 +190,7 @@ data class NavState(
         if (backStack.isNotEmpty()) {
             return NavState(route = backStack.last(), backStack = backStack.dropLast(1))
         }
-        if (route != route.coreTab.rootRoute) {
+        if (!route.isCoreRoot) {
             return NavState(route = route.coreTab.rootRoute)
         }
         return this
@@ -196,6 +198,14 @@ data class NavState(
 
     fun reset(tab: CoreTab = CoreTab.INBOX): NavState = NavState(route = tab.rootRoute)
 }
+
+/** 收件箱/任务/我的三个核心根路由（含筛选 query）；子页（详情/审计/后端健康/扩展/404）不是。 */
+val Route.isCoreRoot: Boolean
+    get() = when (this) {
+        is Route.Inbox, is Route.Tasks -> true
+        Route.Me -> true
+        else -> false
+    }
 
 fun routeTitle(route: Route, registry: FeatureRegistry = FeatureRegistry.EMPTY): String = when (route) {
     is Route.Inbox -> "收件箱"

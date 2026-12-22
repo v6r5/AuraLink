@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import dev.auralink.data.FrontMode
 import dev.auralink.data.HostProfile
 import dev.auralink.data.instanceBadge
@@ -70,6 +71,15 @@ import dev.auralink.data.TaskBlock
 import dev.auralink.data.TaskDetail
 import dev.auralink.data.TaskPage
 import dev.auralink.data.TaskSummary
+import dev.auralink.ui.shell.AppShell
+import dev.auralink.ui.shell.FeatureRegistry
+import dev.auralink.ui.shell.Route
+import dev.auralink.ui.shell.RouteResolution
+import dev.auralink.ui.shell.ShellSummary
+import dev.auralink.ui.shell.TaskFilters
+import dev.auralink.ui.shell.ToolSlot
+import dev.auralink.ui.shell.WorkbenchSlot
+import dev.auralink.ui.shell.routeTitle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -82,7 +92,6 @@ private val INBOX_CATEGORY_LABELS = mapOf(
     "pending" to "待定"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: UiState,
@@ -119,107 +128,145 @@ fun HomeScreen(
     onCheckBackendHealth: () -> Unit,
     onCancelWrite: () -> Unit,
     onConfirmWrite: () -> Unit,
-    onDismissWrite: () -> Unit
+    onDismissWrite: () -> Unit,
+    // v0.10.1 工具优先壳：路由/返回/侧栏折叠（默认空实现，便于旧调用方/预览）
+    onNavigateBack: () -> Unit = {},
+    onOpenRoute: (Route) -> Unit = {},
+    onOpenBackendHealth: () -> Unit = {},
+    onToggleLeftSidebar: () -> Unit = {},
+    onToggleMediumLeftSidebar: () -> Unit = {},
+    onToggleRightSidebar: () -> Unit = {},
+    registry: FeatureRegistry = FeatureRegistry.EMPTY
 ) {
     val connection = state.connection
-    val selectedTaskId = state.selectedTaskId
+    val connected = connection as? Connection.Connected
+    val route = state.route
+    val coreTab = registry.coreTabFor(route)
+    val title = routeTitle(route, registry)
+    // 角标只用真实 ready 数据的计数；不可用/加载中/失败时不显示数字。
+    val pendingApprovals = readyApprovalCount(state) ?: 0
+    val runningTasks = readyRunningTaskCount(state) ?: 0
+    val statusBadge = (pendingApprovals + state.outboxPending).takeIf { it > 0 }
+    // 抽屉自动关闭键：路由、当前主机、派活对话框任一变化都收起模态抽屉。
+    val routeKey = buildString {
+        append(route.path)
+        append('|').append(connected?.hostUrl ?: "")
+        append('|').append(state.dispatch.open)
+    }
+    // 刷新按当前路由分派：详情重取详情、后端健康重查后端、核心列表重取各自数据，
+    // 只有「我的」才走连接刷新（重连不再无条件把路由重置到 /inbox）。
+    val refreshAction: () -> Unit = {
+        when (route) {
+            Route.Audit -> onRetryAudit()
+            Route.BackendHealth -> onCheckBackendHealth()
+            is Route.TaskDetail -> onOpenTask(route.taskId)
+            is Route.Inbox -> {
+                onRetryInbox()
+                onRetryApprovals()
+            }
+            is Route.Tasks -> onRetryTasks()
+            else -> onRefresh()
+        }
+    }
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val mediumWidth = widthDp in 600..839
+    val toggleLeft: () -> Unit = {
+        if (mediumWidth) onToggleMediumLeftSidebar() else onToggleLeftSidebar()
+    }
+    val shell = ShellSummary(
+        title = title,
+        routeKey = routeKey,
+        coreTab = coreTab,
+        canGoBack = state.nav.canGoBack,
+        refreshEnabled = connected != null,
+        inboxBadge = pendingApprovals.takeIf { it > 0 },
+        tasksBadge = runningTasks.takeIf { it > 0 },
+        statusBadge = statusBadge,
+        offline = connected?.offline == true,
+        hostLabel = connected?.let { "${it.meta.hostName} · ${instanceBadge(it.hostUrl)}" },
+        leftCollapsed = state.sidebars.leftCollapsed,
+        rightCollapsed = state.sidebars.rightCollapsed,
+        mediumLeftExpanded = state.sidebars.mediumLeftExpanded
+    )
 
-    Scaffold(
+    AppShell(
+        shell = shell,
+        onBack = onNavigateBack,
+        onRefresh = refreshAction,
+        onSelectTab = { tab -> onSelectTab(tab.index) },
+        onToggleLeft = toggleLeft,
+        onToggleRight = onToggleRightSidebar,
+        leftSidebar = { collapsed, onCollapse, onDismiss ->
+            LeftSidebarContent(
+                state = state,
+                connection = connected,
+                hosts = state.hosts,
+                registry = registry,
+                collapsed = collapsed,
+                onSwitchHost = onSwitchHost,
+                onOpenDispatch = onOpenDispatch,
+                onRefresh = refreshAction,
+                onOpenRoute = onOpenRoute,
+                onCollapse = onCollapse,
+                onDismiss = onDismiss
+            )
+        },
+        rightSidebar = { collapsed, onCollapse, onDismiss ->
+            RightSidebarContent(
+                state = state,
+                connection = connected,
+                registry = registry,
+                collapsed = collapsed,
+                onRefresh = refreshAction,
+                onOpenRoute = onOpenRoute,
+                onFlushOutbox = onFlushOutbox,
+                onSwitchFrontMode = onSwitchFrontMode,
+                onRequestTaskAction = onRequestTaskAction,
+                onBack = onNavigateBack,
+                onCollapse = onCollapse,
+                onDismiss = onDismiss
+            )
+        },
         floatingActionButton = {
-            if (
-                connection is Connection.Connected &&
-                selectedTaskId == null &&
-                !state.auditOpen &&
-                state.tab == 1
-            ) {
+            if (connected != null && route is Route.Tasks) {
                 ExtendedFloatingActionButton(
                     onClick = onOpenDispatch,
                     icon = { Text("＋", style = MaterialTheme.typography.titleLarge) },
                     text = { Text("派活") }
                 )
             }
-        },
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    if (state.auditOpen) {
-                        TextButton(onClick = onCloseAudit) { Text("返回") }
-                    } else if (selectedTaskId != null) {
-                        TextButton(onClick = onCloseTask) { Text("返回") }
-                    }
-                },
-                title = {
-                    Text(
-                        when {
-                            state.auditOpen -> "本地审计"
-                            selectedTaskId != null -> "任务详情"
-                            else -> "AuraLink"
-                        }
-                    )
-                },
-                actions = {
-                    if (connection is Connection.Connected) {
-                        if (state.auditOpen) {
-                            TextButton(onClick = onRetryAudit) { Text("刷新") }
-                        } else if (selectedTaskId == null) {
-                            TextButton(onClick = onRefresh) { Text("刷新") }
-                        }
-                    }
-                }
-            )
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when (connection) {
-                is Connection.Connecting -> CenteredStatus("正在连接主机…")
-                is Connection.Unreachable -> UnreachableView(connection, onRefresh, onEditConnection)
-                is Connection.Connected -> {
-                    if (state.auditOpen) {
-                        AuditScreen(audit = state.audit, onRetry = onRetryAudit)
-                    } else if (selectedTaskId != null) {
-                        TaskDetailView(
-                            detail = state.taskDetail,
-                            taskId = selectedTaskId,
-                            onRetry = { onOpenTask(selectedTaskId) },
-                            write = state.write,
-                            chat = state.chat,
-                            onRequestTaskAction = onRequestTaskAction,
-                            onChatTextChange = onChatTextChange,
-                            onSendChat = onSendChat
-                        )
-                    } else {
-                        ConnectedContent(
-                            state = state,
-                            connection = connection,
-                            onSwitchHost = onSwitchHost,
-                            onSwitchFrontMode = onSwitchFrontMode,
-                            onChatTextChange = onChatTextChange,
-                            onSendChat = onSendChat,
-                            onFlushOutbox = onFlushOutbox,
-                            onSelectTab = onSelectTab,
-                            onRetryInbox = onRetryInbox,
-                            onRetryTasks = onRetryTasks,
-                            onLoadMoreTasks = onLoadMoreTasks,
-                            onOpenTask = onOpenTask,
-                            onRetryApprovals = onRetryApprovals,
-                            onToggleApproval = onToggleApproval,
-                            onApprovalReasonChange = onApprovalReasonChange,
-                            onRequestApprovalDecision = onRequestApprovalDecision,
-                            onOpenAudit = onOpenAudit,
-                            onBackendUrlChange = onBackendUrlChange,
-                            onCheckBackendHealth = onCheckBackendHealth,
-                            onEditConnection = onEditConnection,
-                            onDisconnect = onDisconnect
-                        )
-                    }
-                }
+    ) {
+        when (connection) {
+            is Connection.Connecting -> CenteredStatus("正在连接主机…")
+            is Connection.Unreachable -> UnreachableView(connection, onRefresh, onEditConnection)
+            is Connection.Connected -> ConnectedContent(
+                state = state,
+                connection = connection,
+                registry = registry,
+                onSwitchHost = onSwitchHost,
+                onSwitchFrontMode = onSwitchFrontMode,
+                onChatTextChange = onChatTextChange,
+                onSendChat = onSendChat,
+                onFlushOutbox = onFlushOutbox,
+                onRetryInbox = onRetryInbox,
+                onRetryTasks = onRetryTasks,
+                onLoadMoreTasks = onLoadMoreTasks,
+                onOpenTask = onOpenTask,
+                onRetryApprovals = onRetryApprovals,
+                onToggleApproval = onToggleApproval,
+                onApprovalReasonChange = onApprovalReasonChange,
+                onRequestApprovalDecision = onRequestApprovalDecision,
+                onRequestTaskAction = onRequestTaskAction,
+                onRetryAudit = onRetryAudit,
+                onOpenRoute = onOpenRoute,
+                onBackendUrlChange = onBackendUrlChange,
+                onCheckBackendHealth = onCheckBackendHealth,
+                onEditConnection = onEditConnection,
+                onDisconnect = onDisconnect
+            )
 
-                Connection.Idle -> CenteredStatus("未连接")
-            }
+            Connection.Idle -> CenteredStatus("未连接")
         }
     }
 
@@ -245,12 +292,12 @@ fun HomeScreen(
 private fun ConnectedContent(
     state: UiState,
     connection: Connection.Connected,
+    registry: FeatureRegistry,
     onSwitchHost: (String) -> Unit,
     onSwitchFrontMode: (FrontMode) -> Unit,
     onChatTextChange: (String) -> Unit,
     onSendChat: () -> Unit,
     onFlushOutbox: () -> Unit,
-    onSelectTab: (Int) -> Unit,
     onRetryInbox: () -> Unit,
     onRetryTasks: () -> Unit,
     onLoadMoreTasks: () -> Unit,
@@ -259,7 +306,9 @@ private fun ConnectedContent(
     onToggleApproval: (String) -> Unit,
     onApprovalReasonChange: (String) -> Unit,
     onRequestApprovalDecision: (String, String, String, Int) -> Unit,
-    onOpenAudit: () -> Unit,
+    onRequestTaskAction: (String, String) -> Unit,
+    onRetryAudit: () -> Unit,
+    onOpenRoute: (Route) -> Unit,
     onBackendUrlChange: (String) -> Unit,
     onCheckBackendHealth: () -> Unit,
     onEditConnection: () -> Unit,
@@ -267,122 +316,372 @@ private fun ConnectedContent(
 ) {
     val meta = connection.meta
     val health = connection.health
+    val route = state.route
 
-    val warnings = buildList {
-        if (meta.availability.status != "ready") {
-            add("能力表状态：${meta.availability.status}${reasonSuffix(meta.availability.reasons)}")
+    Column(modifier = Modifier.fillMaxSize()) {
+        val warnings = buildList {
+            if (meta.availability.status != "ready") {
+                add("能力表状态：${meta.availability.status}${reasonSuffix(meta.availability.reasons)}")
+            }
+            if (health.availability.status != "ready" || health.status != "ok") {
+                add("健康状态：${health.status}${reasonSuffix(health.availability.reasons)}")
+            }
+            if (connection.offline) {
+                add("主机离线：连续 ${connection.probeFailures} 次探活失败，页面数据可能已过期")
+            }
+            if (state.tokenVaultDegraded) {
+                add("token 安全存储不可用：token 仅保存在内存中，重启 App 后需要重新输入")
+            }
+            val unavailable = meta.capabilities.filter { it.status != "ready" }
+            if (unavailable.isNotEmpty()) {
+                add(
+                    "不可用能力：" + unavailable.joinToString("、") {
+                        "${CapabilityLabels.label(it.key)}（${it.reasons.firstOrNull() ?: it.status}）"
+                    }
+                )
+            }
+            val badDependencies = health.dependencies.filter { it.status != "ok" }
+            if (badDependencies.isNotEmpty()) {
+                add("依赖异常：" + badDependencies.joinToString("、") { "${it.name}（${it.status}）" })
+            }
         }
-        if (health.availability.status != "ready" || health.status != "ok") {
-            add("健康状态：${health.status}${reasonSuffix(health.availability.reasons)}")
-        }
-        if (connection.offline) {
-            add("主机离线：连续 ${connection.probeFailures} 次探活失败，页面数据可能已过期")
-        }
-        if (state.tokenVaultDegraded) {
-            add("token 安全存储不可用：token 仅保存在内存中，重启 App 后需要重新输入")
-        }
-        val unavailable = meta.capabilities.filter { it.status != "ready" }
-        if (unavailable.isNotEmpty()) {
-            add(
-                "不可用能力：" + unavailable.joinToString("、") {
-                    "${CapabilityLabels.label(it.key)}（${it.reasons.firstOrNull() ?: it.status}）"
-                }
-            )
-        }
-        val badDependencies = health.dependencies.filter { it.status != "ok" }
-        if (badDependencies.isNotEmpty()) {
-            add("依赖异常：" + badDependencies.joinToString("、") { "${it.name}（${it.status}）" })
-        }
-    }
 
-    if (warnings.isNotEmpty()) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.errorContainer
-        ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                warnings.forEach { warning ->
-                    Text(
-                        text = "• $warning",
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+        if (warnings.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.errorContainer
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    warnings.forEach { warning ->
+                        Text(
+                            text = "• $warning",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
         }
-    }
 
-    TabRow(selectedTabIndex = state.tab) {
-        listOf("收件箱", "任务", "我的").forEachIndexed { index, title ->
-            Tab(
-                selected = state.tab == index,
-                onClick = { onSelectTab(index) },
-                text = { Text(title) }
-            )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            when (route) {
+                is Route.Inbox -> InboxTab(
+                    inbox = state.inbox,
+                    approvals = state.approvals,
+                    approvalUi = state.approvalUi,
+                    filter = route.filter,
+                    registry = registry,
+                    connection = connection,
+                    onRetryInbox = onRetryInbox,
+                    onRetryApprovals = onRetryApprovals,
+                    onToggleApproval = onToggleApproval,
+                    onApprovalReasonChange = onApprovalReasonChange,
+                    onRequestApprovalDecision = onRequestApprovalDecision,
+                    onOpenTask = onOpenTask,
+                    onOpenRoute = onOpenRoute
+                )
+
+                is Route.Tasks -> TasksTab(
+                    state = state,
+                    registry = registry,
+                    connection = connection,
+                    onRetry = onRetryTasks,
+                    onLoadMore = onLoadMoreTasks,
+                    onOpenTask = onOpenTask,
+                    onOpenRoute = onOpenRoute
+                )
+
+                Route.Me -> MineTab(
+                    connection = connection,
+                    hosts = state.hosts,
+                    frontMode = state.frontMode,
+                    outboxPending = state.outboxPending,
+                    onFlushOutbox = onFlushOutbox,
+                    backendUrl = state.backendUrl,
+                    backendHealth = state.backendHealth,
+                    onSwitchHost = onSwitchHost,
+                    onSwitchFrontMode = onSwitchFrontMode,
+                    onOpenAudit = { onOpenRoute(Route.Audit) },
+                    onOpenBackendHealth = { onOpenRoute(Route.BackendHealth) },
+                    onBackendUrlChange = onBackendUrlChange,
+                    onCheckBackendHealth = onCheckBackendHealth,
+                    onEditConnection = onEditConnection,
+                    onDisconnect = onDisconnect,
+                    registry = registry,
+                    onOpenRoute = onOpenRoute
+                )
+
+                is Route.TaskDetail -> TaskDetailView(
+                    detail = state.taskDetail,
+                    taskId = route.taskId,
+                    onRetry = { onOpenTask(route.taskId) },
+                    write = state.write,
+                    chat = state.chat,
+                    onRequestTaskAction = onRequestTaskAction,
+                    onChatTextChange = onChatTextChange,
+                    onSendChat = onSendChat,
+                    registry = registry,
+                    connection = connection,
+                    onOpenRoute = onOpenRoute
+                )
+
+                Route.Audit -> AuditScreen(audit = state.audit, onRetry = onRetryAudit)
+
+                Route.BackendHealth -> BackendHealthPage(
+                    backendUrl = state.backendUrl,
+                    backendHealth = state.backendHealth,
+                    onBackendUrlChange = onBackendUrlChange,
+                    onCheckBackendHealth = onCheckBackendHealth
+                )
+
+                is Route.Extension -> ExtensionRouteView(
+                    route = route,
+                    registry = registry,
+                    connection = connection,
+                    onOpenRoute = onOpenRoute
+                )
+
+                is Route.NotFound -> NotFoundView(rawPath = route.rawPath, onOpenRoute = onOpenRoute)
+            }
         }
     }
+}
 
-    when (state.tab) {
-        0 -> InboxTab(
-            inbox = state.inbox,
-            approvals = state.approvals,
-            approvalUi = state.approvalUi,
-            onRetryInbox = onRetryInbox,
-            onRetryApprovals = onRetryApprovals,
-            onToggleApproval = onToggleApproval,
-            onApprovalReasonChange = onApprovalReasonChange,
-            onRequestApprovalDecision = onRequestApprovalDecision,
-            onOpenTask = onOpenTask
-        )
-        1 -> TasksTab(state, onRetryTasks, onLoadMoreTasks, onOpenTask)
-        else -> MineTab(
-            connection = connection,
-            hosts = state.hosts,
-            frontMode = state.frontMode,
-            outboxPending = state.outboxPending,
-            onFlushOutbox = onFlushOutbox,
-            backendUrl = state.backendUrl,
-            backendHealth = state.backendHealth,
-            onSwitchHost = onSwitchHost,
-            onSwitchFrontMode = onSwitchFrontMode,
-            onOpenAudit = onOpenAudit,
-            onBackendUrlChange = onBackendUrlChange,
-            onCheckBackendHealth = onCheckBackendHealth,
-            onEditConnection = onEditConnection,
-            onDisconnect = onDisconnect
+@Composable
+private fun BackendHealthPage(
+    backendUrl: String,
+    backendHealth: LoadState<BackendHealth>,
+    onBackendUrlChange: (String) -> Unit,
+    onCheckBackendHealth: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SectionCard("后端健康（PR Agent）") {
+            BackendHealthBody(
+                backendUrl = backendUrl,
+                backendHealth = backendHealth,
+                onBackendUrlChange = onBackendUrlChange,
+                onCheckBackendHealth = onCheckBackendHealth
+            )
+        }
+        Text(
+            text = "只读检查后端 /health；地址与检查结果仅保存在本机界面偏好/内存，不写日志。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
 
+@Composable
+private fun BackendHealthBody(
+    backendUrl: String,
+    backendHealth: LoadState<BackendHealth>,
+    onBackendUrlChange: (String) -> Unit,
+    onCheckBackendHealth: () -> Unit
+) {
+    OutlinedTextField(
+        value = backendUrl,
+        onValueChange = onBackendUrlChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("后端地址（默认 http://127.0.0.1:8787）") },
+        singleLine = true
+    )
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = onCheckBackendHealth,
+        enabled = backendHealth !is LoadState.Loading,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(if (backendHealth is LoadState.Loading) "检查中…" else "检查后端健康")
+    }
+    Spacer(Modifier.height(6.dp))
+    when (backendHealth) {
+        LoadState.Idle -> Text(
+            text = "尚未检查",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        LoadState.Loading -> Text(
+            text = "正在读取后端 /health…",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        is LoadState.Failed -> Text(
+            text = backendHealth.message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
+
+        is LoadState.Ready -> {
+            val healthValue = backendHealth.value
+            Text(
+                text = "状态 ${healthValue.status}" +
+                    (if (healthValue.version.isNotBlank()) " · 版本 ${healthValue.version}" else ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = statusColor(
+                    when (healthValue.status) {
+                        "ok" -> "ready"
+                        "degraded" -> "partial"
+                        else -> "unavailable"
+                    }
+                )
+            )
+            if (healthValue.checks.isEmpty()) {
+                Text(
+                    text = "后端响应没有 checks 分项",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                healthValue.checks.forEach { check -> BackendCheckRow(check) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotFoundView(rawPath: String, onOpenRoute: (Route) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "页面不存在",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = rawPath,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = { onOpenRoute(Route.Inbox()) }) { Text("返回收件箱") }
+    }
+}
+
+@Composable
+private fun ExtensionRouteView(
+    route: Route.Extension,
+    registry: FeatureRegistry,
+    connection: Connection.Connected,
+    onOpenRoute: (Route) -> Unit
+) {
+    when (val resolution = registry.resolve(route, capabilityStatusMap(connection))) {
+        is RouteResolution.Extension -> Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "模块「${resolution.module.title}」",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "扩展模块已注册（/ext/${resolution.module.id}）；业务页面在后续里程碑接入，当前不预建任何业务页。",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = { onOpenRoute(Route.Inbox()) }) { Text("返回收件箱") }
+        }
+
+        is RouteResolution.Unavailable -> Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "模块「${resolution.module.title}」不可用",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "原因码：${resolution.reason}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = { onOpenRoute(Route.Inbox()) }) { Text("返回收件箱") }
+        }
+
+        is RouteResolution.NotFound -> NotFoundView(resolution.path, onOpenRoute)
+        is RouteResolution.Core -> NotFoundView(route.path, onOpenRoute)
+    }
+}
+
 // ---------- 收件箱 ----------
+
+
 
 @Composable
 private fun InboxTab(
     inbox: LoadState<InboxPage>,
     approvals: LoadState<ApprovalPage>,
     approvalUi: ApprovalUi,
+    filter: String?,
+    registry: FeatureRegistry,
+    connection: Connection.Connected?,
     onRetryInbox: () -> Unit,
     onRetryApprovals: () -> Unit,
     onToggleApproval: (String) -> Unit,
     onApprovalReasonChange: (String) -> Unit,
     onRequestApprovalDecision: (String, String, String, Int) -> Unit,
-    onOpenTask: (String) -> Unit
+    onOpenTask: (String) -> Unit,
+    onOpenRoute: (Route) -> Unit
 ) {
+    // 路由约定 all 与缺省等价；防御直接构造 Route.Inbox("all") 的情况。
+    val activeFilter = filter?.takeIf { it != "all" }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // v0.8：收件箱 Tab 顶部固定「待审批」区，独立于收件箱自身可用性。
-        item(key = "approvals-section") {
-            ApprovalsCard(
-                approvals = approvals,
-                approvalUi = approvalUi,
-                onRetry = onRetryApprovals,
-                onToggle = onToggleApproval,
-                onReasonChange = onApprovalReasonChange,
-                onRequestDecision = onRequestApprovalDecision
-            )
+        // v0.8：收件箱 Tab 顶部固定「待审批」区，独立于收件箱自身可用性；
+        // v0.10.1：侧栏筛选为其它分类时隐藏待审批区，只筛「待审批」时只显示待审批区。
+        if (activeFilter == null || activeFilter == "approval") {
+            item(key = "approvals-section") {
+                ApprovalsCard(
+                    approvals = approvals,
+                    approvalUi = approvalUi,
+                    onRetry = onRetryApprovals,
+                    onToggle = onToggleApproval,
+                    onReasonChange = onApprovalReasonChange,
+                    onRequestDecision = onRequestApprovalDecision
+                )
+            }
+        }
+        if (activeFilter == "approval") return@LazyColumn
+        if (activeFilter == null) {
+            item(key = "workbench-inbox") {
+                WorkbenchSlotHost(
+                    slot = WorkbenchSlot.INBOX_AFTER_APPROVALS,
+                    registry = registry,
+                    connection = connection,
+                    onOpenRoute = onOpenRoute
+                )
+            }
         }
         when (inbox) {
             LoadState.Idle, LoadState.Loading -> item(key = "inbox-loading") {
@@ -421,29 +720,64 @@ private fun InboxTab(
 
             is LoadState.Ready -> {
                 val page = inbox.value
+                val filteredItems = if (activeFilter == null) {
+                    page.items
+                } else {
+                    page.items.filter { it.category == activeFilter }
+                }
+                val filteredCategories = if (activeFilter == null) {
+                    page.categories
+                } else {
+                    page.categories.filter { it.key == activeFilter }
+                }
+                val unavailable = page.availability.status != "ready"
                 if (page.availability.status != "ready") {
                     item(key = "inbox-banner") {
                         NoticeBanner("收件箱状态：${page.availability.status}${reasonSuffix(page.availability.reasons)}")
                     }
                 }
-                if (page.categories.isEmpty()) {
-                    item(key = "inbox-items") {
-                        SectionCard("条目（${page.items.size}）") {
-                            if (page.items.isEmpty()) {
+                if (activeFilter != null && filteredCategories.isEmpty() && filteredItems.isEmpty()) {
+                    item(key = "inbox-filter-empty") {
+                        SectionCard("筛选：${INBOX_CATEGORY_LABELS[activeFilter] ?: activeFilter}") {
+                            if (unavailable) {
+                                // 不可用与空数据严格区分：不把「不可用」显示成「没有条目」。
                                 Text(
-                                    text = if (page.availability.status == "ready") "没有条目" else "没有可显示的条目（状态：${page.availability.status}）",
+                                    text = "不可用：${page.availability.status}${reasonSuffix(page.availability.reasons)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            } else {
+                                Text(
+                                    text = "该筛选下没有条目",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            } else {
-                                page.items.forEach { item -> InboxItemRow(item, onOpenTask) }
                             }
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(onClick = { onOpenRoute(Route.Inbox()) }) { Text("查看全部") }
                         }
                     }
-                } else {
-                    page.categories.forEach { category ->
+                }
+                if (filteredCategories.isEmpty() && filteredItems.isNotEmpty()) {
+                    item(key = "inbox-items") {
+                        SectionCard("条目（${filteredItems.size}）") {
+                            filteredItems.forEach { item -> InboxItemRow(item, onOpenTask) }
+                        }
+                    }
+                } else if (filteredCategories.isNotEmpty()) {
+                    filteredCategories.forEach { category ->
                         item(key = "category-${category.key}") {
                             InboxCategoryCard(category, onOpenTask)
+                        }
+                    }
+                } else if (activeFilter == null) {
+                    item(key = "inbox-items") {
+                        SectionCard("条目（0）") {
+                            Text(
+                                text = if (unavailable) "没有可显示的条目（状态：${page.availability.status}）" else "没有条目",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -672,15 +1006,24 @@ private fun InboxItemRow(item: InboxItem, onOpenTask: (String) -> Unit) {
 @Composable
 private fun TasksTab(
     state: UiState,
+    registry: FeatureRegistry,
+    connection: Connection.Connected?,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
-    onOpenTask: (String) -> Unit
+    onOpenTask: (String) -> Unit,
+    onOpenRoute: (Route) -> Unit
 ) {
+    val statusFilter = (state.route as? Route.Tasks)?.status?.takeIf { it != "all" }
     when (val tasks = state.tasks) {
         LoadState.Idle, LoadState.Loading -> CenteredStatus("加载任务…")
         is LoadState.Failed -> ErrorRetryView(tasks.message, onRetry)
         is LoadState.Ready -> {
             val page: TaskPage = tasks.value
+            val visible = if (statusFilter == null) {
+                page.items
+            } else {
+                page.items.filter { TaskFilters.matches(it.status, statusFilter) }
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
@@ -726,17 +1069,46 @@ private fun TasksTab(
                         )
                     }
                 }
-                if (page.items.isEmpty()) {
-                    item {
-                        Text(
-                            text = if (page.availability.status == "ready") "没有任务" else "没有可显示的任务（状态：${page.availability.status}）",
-                            modifier = Modifier.padding(vertical = 24.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                item(key = "workbench-tasks") {
+                    WorkbenchSlotHost(
+                        slot = WorkbenchSlot.TASKS_BEFORE_LIST,
+                        registry = registry,
+                        connection = connection,
+                        onOpenRoute = onOpenRoute
+                    )
+                }
+                if (visible.isEmpty()) {
+                    item(key = "tasks-empty") {
+                        if (statusFilter != null) {
+                            SectionCard("筛选：${TaskFilters.label(statusFilter)}") {
+                                // 不可用与空数据严格区分：只有 availability ready 时才说「没有匹配」。
+                                Text(
+                                    text = if (page.availability.status == "ready") {
+                                        "没有匹配的任务"
+                                    } else {
+                                        "不可用：${page.availability.status}${reasonSuffix(page.availability.reasons)}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (page.availability.status == "ready") {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.error
+                                    }
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                TextButton(onClick = { onOpenRoute(Route.Tasks()) }) { Text("查看全部") }
+                            }
+                        } else {
+                            Text(
+                                text = if (page.availability.status == "ready") "没有任务" else "没有可显示的任务（状态：${page.availability.status}）",
+                                modifier = Modifier.padding(vertical = 24.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
-                items(page.items, key = { it.id.ifBlank { it.title + it.status } }) { task ->
+                items(visible, key = { it.id.ifBlank { it.title + it.status } }) { task ->
                     TaskRow(task, onOpenTask)
                 }
                 if (page.nextCursor != null) {
@@ -809,7 +1181,10 @@ private fun TaskDetailView(
     chat: ChatUi,
     onRequestTaskAction: (String, String) -> Unit,
     onChatTextChange: (String) -> Unit,
-    onSendChat: () -> Unit
+    onSendChat: () -> Unit,
+    registry: FeatureRegistry,
+    connection: Connection.Connected?,
+    onOpenRoute: (Route) -> Unit
 ) {
     when (detail) {
         LoadState.Idle, LoadState.Loading -> CenteredStatus("加载任务详情…")
@@ -849,6 +1224,12 @@ private fun TaskDetailView(
                         }
                     }
                 }
+                WorkbenchSlotHost(
+                    slot = WorkbenchSlot.TASK_DETAIL_AFTER_OVERVIEW,
+                    registry = registry,
+                    connection = connection,
+                    onOpenRoute = onOpenRoute
+                )
                 TaskBlockCard("消息", value.messages)
                 TaskBlockCard("子任务", value.subtasks)
                 TaskBlockCard("产物", value.outputs)
@@ -944,7 +1325,7 @@ private fun TaskActions(
     }
 }
 
-private val TERMINAL_TASK_STATUSES = setOf(
+internal val TERMINAL_TASK_STATUSES = setOf(
     "completed",
     "failed",
     "cancelled",
@@ -1011,6 +1392,7 @@ private fun MineTab(
     outboxPending: Int,
     onFlushOutbox: () -> Unit,
     onOpenAudit: () -> Unit,
+    onOpenBackendHealth: () -> Unit,
     backendUrl: String,
     backendHealth: LoadState<BackendHealth>,
     onBackendUrlChange: (String) -> Unit,
@@ -1018,7 +1400,9 @@ private fun MineTab(
     onSwitchHost: (String) -> Unit,
     onSwitchFrontMode: (FrontMode) -> Unit,
     onEditConnection: () -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    registry: FeatureRegistry,
+    onOpenRoute: (Route) -> Unit
 ) {
     val meta = connection.meta
     val health = connection.health
@@ -1128,66 +1512,38 @@ private fun MineTab(
         }
 
         SectionCard("后端健康（PR Agent）") {
-            OutlinedTextField(
-                value = backendUrl,
-                onValueChange = onBackendUrlChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("后端地址（默认 http://127.0.0.1:8787）") },
-                singleLine = true
+            Text(
+                text = "查看 PR Agent 后端 /health 的总状态与四项检查（agent / config / memory / github）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val summary = when (backendHealth) {
+                LoadState.Idle -> "尚未检查"
+                LoadState.Loading -> "检查中…"
+                is LoadState.Failed -> "最近检查失败"
+                is LoadState.Ready -> "最近检查：${backendHealth.value.status}" +
+                    (if (backendHealth.value.version.isNotBlank()) " · 版本 ${backendHealth.value.version}" else "")
+            }
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = when (backendHealth) {
+                    is LoadState.Failed -> MaterialTheme.colorScheme.error
+                    is LoadState.Ready -> statusColor(
+                        when (backendHealth.value.status) {
+                            "ok" -> "ready"
+                            "degraded" -> "partial"
+                            else -> "unavailable"
+                        }
+                    )
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
             Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = onCheckBackendHealth,
-                enabled = backendHealth !is LoadState.Loading,
+            OutlinedButton(
+                onClick = onOpenBackendHealth,
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (backendHealth is LoadState.Loading) "检查中…" else "检查后端健康")
-            }
-            Spacer(Modifier.height(6.dp))
-            when (backendHealth) {
-                LoadState.Idle -> Text(
-                    text = "尚未检查",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                LoadState.Loading -> Text(
-                    text = "正在读取后端 /health…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                is LoadState.Failed -> Text(
-                    text = backendHealth.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-
-                is LoadState.Ready -> {
-                    val healthValue = backendHealth.value
-                    Text(
-                        text = "状态 ${healthValue.status}" +
-                            (if (healthValue.version.isNotBlank()) " · 版本 ${healthValue.version}" else ""),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColor(
-                            when (healthValue.status) {
-                                "ok" -> "ready"
-                                "degraded" -> "partial"
-                                else -> "unavailable"
-                            }
-                        )
-                    )
-                    if (healthValue.checks.isEmpty()) {
-                        Text(
-                            text = "后端响应没有 checks 分项",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        healthValue.checks.forEach { check -> BackendCheckRow(check) }
-                    }
-                }
-            }
+            ) { Text("打开后端健康") }
         }
 
         SectionCard("界面承载") {
@@ -1215,6 +1571,20 @@ private fun MineTab(
                 )
             }
         }
+
+        // Phase 4 扩展槽位：无注册模块时不占位（生产注册表为空）。
+        ToolRowHost(
+            slot = ToolSlot.ME_TOOLS,
+            registry = registry,
+            connection = connection,
+            onOpenRoute = onOpenRoute
+        )
+        WorkbenchSlotHost(
+            slot = WorkbenchSlot.ME_AFTER_TOOLS,
+            registry = registry,
+            connection = connection,
+            onOpenRoute = onOpenRoute
+        )
 
         Button(
             onClick = onEditConnection,
@@ -1529,7 +1899,7 @@ private fun HostRow(host: HostProfile, isCurrent: Boolean, onSwitch: () -> Unit)
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -1547,7 +1917,7 @@ private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Un
 }
 
 @Composable
-private fun NoticeBanner(text: String) {
+internal fun NoticeBanner(text: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.errorContainer
@@ -1589,7 +1959,7 @@ private fun ErrorRetryView(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
+internal fun InfoRow(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1642,7 +2012,7 @@ private fun CapabilityRow(capability: Capability, depth: Int) {
 }
 
 @Composable
-private fun statusColor(status: String) = when (status) {
+internal fun statusColor(status: String) = when (status) {
     "ready" -> MaterialTheme.colorScheme.primary
     "partial" -> MaterialTheme.colorScheme.tertiary
     else -> MaterialTheme.colorScheme.error
@@ -1721,5 +2091,5 @@ private fun CenteredStatus(message: String) {
 private fun reasonSuffix(reasons: List<String>): String =
     if (reasons.isEmpty()) "" else "（${reasons.joinToString("、")}）"
 
-private fun formatTime(millis: Long): String =
+internal fun formatTime(millis: Long): String =
     SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(millis))

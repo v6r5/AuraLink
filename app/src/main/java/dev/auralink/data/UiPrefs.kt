@@ -18,7 +18,9 @@ enum class FrontMode(val key: String, val label: String) {
 /** 宽屏左右侧栏的折叠偏好（v0.10.1 双侧栏壳）；仅界面偏好，不存业务数据。 */
 data class SidebarPrefs(
     val leftCollapsed: Boolean = false,
-    val rightCollapsed: Boolean = false
+    val rightCollapsed: Boolean = false,
+    /** 中屏（600–839dp）左栏默认 72dp 图标栏，可手动展开为 240dp 并持久化。 */
+    val mediumLeftExpanded: Boolean = false
 )
 
 /** 仅 UI 偏好（不存业务数据）：前端承载模式。 */
@@ -43,7 +45,8 @@ class UiPrefs(context: Context) {
 
     fun sidebars(): SidebarPrefs = SidebarPrefs(
         leftCollapsed = prefs.getBoolean(KEY_LEFT_COLLAPSED, false),
-        rightCollapsed = prefs.getBoolean(KEY_RIGHT_COLLAPSED, false)
+        rightCollapsed = prefs.getBoolean(KEY_RIGHT_COLLAPSED, false),
+        mediumLeftExpanded = prefs.getBoolean(KEY_MEDIUM_LEFT_EXPANDED, false)
     )
 
     fun setLeftCollapsed(collapsed: Boolean) {
@@ -54,11 +57,16 @@ class UiPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_RIGHT_COLLAPSED, collapsed).apply()
     }
 
+    fun setMediumLeftExpanded(expanded: Boolean) {
+        prefs.edit().putBoolean(KEY_MEDIUM_LEFT_EXPANDED, expanded).apply()
+    }
+
     private companion object {
         const val KEY_MODE = "front_mode"
         const val KEY_BACKEND_URL = "backend_health_url"
         const val DEFAULT_BACKEND_URL = "http://127.0.0.1:8787"
         const val KEY_LEFT_COLLAPSED = "sidebar_left_collapsed"
         const val KEY_RIGHT_COLLAPSED = "sidebar_right_collapsed"
+        const val KEY_MEDIUM_LEFT_EXPANDED = "sidebar_medium_left_expanded"
     }
 }

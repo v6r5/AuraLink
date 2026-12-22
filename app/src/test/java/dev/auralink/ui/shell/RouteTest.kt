@@ -66,7 +66,7 @@ class RouteTest {
         assertEquals("hello", RouteCodec.encodeSegment("hello"))
         assertEquals("a%20b", RouteCodec.encodeSegment("a b"))
         assertEquals("a%2Bb", RouteCodec.encodeSegment("a+b"))
-        assertEquals("任务%201", RouteCodec.encodeSegment("任务 1"))
+        assertEquals("%E4%BB%BB%E5%8A%A1%201", RouteCodec.encodeSegment("任务 1"))
         assertEquals("a b", RouteCodec.decodeSegment("a%20b"))
         assertEquals("任务 1", RouteCodec.decodeSegment(RouteCodec.encodeSegment("任务 1")))
     }
@@ -277,7 +277,7 @@ class RouteTest {
         val filtered = state.goCore(Route.Inbox("重要"))
         assertEquals(Route.Inbox("重要"), filtered.route)
         assertTrue(filtered.backStack.isEmpty())
-        assertTrue(filtered.canGoBack)
+        assertFalse("带筛选的核心根页不算子页，不拦截返回", filtered.canGoBack)
     }
 
     @Test
@@ -294,8 +294,29 @@ class RouteTest {
         assertFalse(NavState(Route.Tasks()).canGoBack)
         assertFalse(NavState(Route.Me).canGoBack)
         assertTrue("非核心根可返回", NavState(Route.TaskDetail("t-1")).canGoBack)
-        assertTrue("带筛选的收件箱可返回", NavState(Route.Inbox("x")).canGoBack)
+        assertFalse("带筛选的收件箱仍是核心根", NavState(Route.Inbox("x")).canGoBack)
+        assertFalse("带状态筛选的任务页仍是核心根", NavState(Route.Tasks("running")).canGoBack)
+        assertTrue("审计子页可返回", NavState(Route.Audit).canGoBack)
+        assertTrue("后端健康子页可返回", NavState(Route.BackendHealth).canGoBack)
         assertTrue("有栈可返回", NavState(Route.Inbox(), listOf(Route.Audit)).canGoBack)
+    }
+
+    @Test
+    fun parseAllQueryNormalizesToDefault() {
+        assertEquals(Route.Inbox(), RouteCodec.parse("/inbox?filter=all"))
+        assertEquals(Route.Tasks(), RouteCodec.parse("/tasks?status=all"))
+        assertEquals(Route.Inbox("approval"), RouteCodec.parse("/inbox?filter=approval"))
+        assertEquals(Route.Tasks("running"), RouteCodec.parse("/tasks?status=running"))
+    }
+
+    @Test
+    fun navBackKeepsFilteredCoreRoot() {
+        val filtered = NavState(Route.Inbox("failed"))
+        assertEquals("筛选核心根返回不改变路由", filtered, filtered.back())
+        val withStack = NavState(Route.Inbox("failed")).go(Route.TaskDetail("t-1"))
+        val back = withStack.back()
+        assertEquals(Route.Inbox("failed"), back.route)
+        assertTrue(back.backStack.isEmpty())
     }
 
     @Test
