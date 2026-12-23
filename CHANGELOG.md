@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 增量10（v1.5 SAF 附件：纯逻辑 + 读取器 + UI 接线，2026-12-23）
+- **纯逻辑**：`SafLimits`（8 MiB 上限、`safeName` 去路径分隔/控制字符、空名回退）+ 2 单测。`53dbc26`
+- **读取器**：`SafAttachment.read` 取 `DISPLAY_NAME`/`SIZE`，流式 SHA-256，超限拒绝，不落盘。`66af031`
+- **UI**：反馈卡禁用占位 → 真「附件上传」，`OpenDocument` 启动器 → 读取 → `uploadAttachment`；回调贯穿 HomeScreen/ConnectedContent/MineTab/MainActivity。`53d11e5`
+- 验证：`:app:testDebugUnitTest` BUILD SUCCESSFUL、JVM 221/221（2026-12-23T10:12+08）
+- 未完成：适配层只收附件元数据（名称/大小/哈希），字节流通道未定义 → 内容上传未接通；真机未验收；dsh-api 真实调用未取证
+
+## [Unreleased]
+
 ### 增量9（dsh-api 纵切收口：adapter 内建转发/清单 + 数据层 + VM + 调试卡，2026-12-23）
 - **adapter 内建转发**：插件内取 `ctx.remote[ns][method](args)`，无需 token；方法缺失 `gateway/not-found`。`27b3d1c`
 - **adapter 命名空间清单**：`GET /dsh-api/namespaces` 反射 `ctx.remote` 键与函数名；缺 provider/反射 → 503；3 测。`16dd6d0`
