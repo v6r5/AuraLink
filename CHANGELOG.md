@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 增量14（档位安装计划：原生零附加包，2026-12-23）
+- **纯逻辑**：`ParkTierPlan` + `ParkTiers.plan(choice, bundledPacks)`——`USE_NOW` 恒返回空安装清单（用户裁定「原生什么都不装」）；`FULL` 无清单返回 `NO_MANIFEST` 并标不可用，有清单则全装；+ 单测（原生恒空、无清单不可用、有清单全装）。`f71c7f9`
+- **UI**：详情页与 `ParkScreen` 确认区各显示一行档位计划（原生「不安装任何附加包（仅壳+环境）」；完整版缺清单显示「暂不可用：未配置发布清单」）。`6b1e9fe` `144aaca`
+- 验证（2026-12-23T04:2xZ）：`:app:testDebugUnitTest` BUILD SUCCESSFUL（25s/32s/23s 三次）、JVM 248/248
+- 未完成：`bundledPacks` 暂传空清单（项目无内置包清单）→ 完整版恒显不可用；安装分支未接（无清单不伪造）
+
 ### 增量13（末段选择改二选一：原生 / 完整版，2026-12-23）
 - `ParkRootChoice` 删除 `BASIC`（基础版），保留 `USE_NOW`（标签「原生（立即使用）」）与 `FULL`（完整版）；`byKey("basic")` 现按未知键回退默认 `USE_NOW`。
 - `HomeScreen`/`ParkScreen` 文案改「二选一互斥」，VM 注释同步；单选项由 `ParkRootChoice.entries` 驱动，删除枚举即无死 UI。
