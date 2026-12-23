@@ -216,6 +216,7 @@ fun HomeScreen(
     onLoadMemoryPolicies: () -> Unit = {},
     onSaveMemoryPolicies: (String) -> Unit = {},
     onMergeMemories: (String, Int, List<String>) -> Unit = { _, _, _ -> },
+    onCallDshApi: (String, String, String?) -> Unit = { _, _, _ -> },
     notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
     notifSaveMessage: String? = null,
     onLoadNotifSettings: () -> Unit = {},
@@ -393,7 +394,8 @@ fun HomeScreen(
                 onImportMemories = onImportMemories,
                 onLoadMemoryPolicies = onLoadMemoryPolicies,
                 onSaveMemoryPolicies = onSaveMemoryPolicies,
-                onMergeMemories = onMergeMemories
+                onMergeMemories = onMergeMemories,
+                onCallDshApi = onCallDshApi
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -485,6 +487,7 @@ private fun ConnectedContent(
     onLoadMemoryPolicies: () -> Unit,
     onSaveMemoryPolicies: (String) -> Unit,
     onMergeMemories: (String, Int, List<String>) -> Unit,
+    onCallDshApi: (String, String, String?) -> Unit,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -653,6 +656,8 @@ private fun ConnectedContent(
                     onLoadFiles = onLoadFiles,
                     onLoadFileContent = onLoadFileContent,
                     libraryView = state.libraryView,
+                    dshApiResult = state.dshApiResult,
+                    onCallDshApi = onCallDshApi,
                     onRefreshLibrary = onRefreshLibrary,
                     parkStage = state.parkStage,
                     parkEnvReady = state.parkEnvReady,
@@ -1779,6 +1784,8 @@ private fun MineTab(
     onLoadFiles: (String, String) -> Unit,
     onLoadFileContent: (String, String) -> Unit,
     libraryView: LoadState<List<LibraryItem>>,
+    dshApiResult: LoadState<String?>,
+    onCallDshApi: (String, String, String?) -> Unit,
     onRefreshLibrary: () -> Unit,
     parkStage: ParkBootstrapStage,
     parkEnvReady: Boolean,
@@ -2258,6 +2265,23 @@ private fun MineTab(
                 rootChoice = parkRootChoice,
                 onChooseRoot = onChooseParkRoot
             )
+        }
+
+        SectionCard("DSH API（调试）") {
+            var dshNs by remember { mutableStateOf("") }
+            var dshMethod by remember { mutableStateOf("") }
+            var dshArgs by remember { mutableStateOf("{}") }
+            androidx.compose.material3.OutlinedTextField(value = dshNs, onValueChange = { dshNs = it }, label = { Text("namespace，如 sessions") }, modifier = Modifier.fillMaxWidth())
+            androidx.compose.material3.OutlinedTextField(value = dshMethod, onValueChange = { dshMethod = it }, label = { Text("method，如 list") }, modifier = Modifier.fillMaxWidth())
+            androidx.compose.material3.OutlinedTextField(value = dshArgs, onValueChange = { dshArgs = it }, label = { Text("args（JSON）") }, modifier = Modifier.fillMaxWidth())
+            Row { TextButton(onClick = { onCallDshApi(dshNs, dshMethod, dshArgs) }) { Text("调用") } }
+            when (val v = dshApiResult) {
+                LoadState.Idle -> Text("未调用", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LoadState.Loading -> Text("调用中…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is LoadState.Failed -> Text("不可用：" + v.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                is LoadState.Ready -> Text((v.value ?: "null").take(2000), style = MaterialTheme.typography.labelSmall)
+            }
+            Text("需宿主加载本插件（ctx.remote 可用）或注入 dshApiProvider；未注入时返回 503 NO_PROVIDER（此处如实显示原因，不视为可用）。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         if ("agents_projects" in featVisible) SectionCard("智能体 / 项目（只读）") {

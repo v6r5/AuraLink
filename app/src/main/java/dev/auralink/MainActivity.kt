@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
                             onLoadMemoryPolicies = viewModel::loadMemoryPolicies,
                             onSaveMemoryPolicies = viewModel::saveMemoryPolicies,
                             onMergeMemories = { targetId, ver, absorb -> viewModel.mergeMemory(targetId, ver, absorb) },
+                            onCallDshApi = viewModel::callDshApi,
                             onLoadNotifSettings = viewModel::loadNotificationSettings,
                             onSaveNotifSettings = viewModel::saveNotificationSettings
                             )
