@@ -44,12 +44,17 @@ cp app/build/outputs/apk/debug/app-debug.apk /sdcard/Download/AuraLink-0.11.1-de
 ### 通道 B：特权命令（需 Shizuku 已授权）
 
 ```bash
-# phone_sh 等价 adb shell；未授权会直接失败，不要绕路
-pm install -r /sdcard/Download/AuraLink-0.11.1-debug-zhiyao-m1.apk
+ # phone_sh 等价 adb shell；未授权会直接失败，不要绕路
+ # /sdcard 下的 APK 会被 system_server 拒读（FUSE 上下文），先复制到 /data/local/tmp
+ cp /sdcard/Download/AuraLink-0.11.1-debug-zhiyao-m1.apk /data/local/tmp/auralink-m1.apk
+ pm install -r /data/local/tmp/auralink-m1.apk
 # 校验
 pm list packages | grep dev.auralink.debug
 dumpsys package dev.auralink.debug | grep -E 'versionName|versionCode'
 ```
+
+> 实测（2026-12-23 21:36）：直接 `pm install -r /sdcard/Download/...apk` 失败，报
+> `System server has no access to read file context u:object_r:fuse:s0`；复制到 `/data/local/tmp` 后返回 `Success`。
 
 ### 通道 C：电脑 adb（容器无 adb，走宿主电脑）
 
@@ -153,11 +158,11 @@ adb uninstall dev.auralink.debug   # 或手机 设置 → 应用 → AuraLink �
 
 | 编号 | 检查项 | 结果 | 证据 | 执行人 / 时间 |
 | --- | --- | --- | --- | --- |
-| D1 | 见 §4 | 未验证 | — | — |
-| D2 | 见 §4 | 未验证 | — | — |
-| D3 | 见 §4 | 未验证 | — | — |
+| D1 | 见 §4 | 通过 | `pm install -r /data/local/tmp/auralink-m1.apk` 返回 `Success`；`lastUpdateTime=2026-12-23 21:36:53` | lead / 21:36 |
+| D2 | 见 §4 | 通过 | `am start` 成功；`topResumedActivity` 为该 Activity；`logcat -b crash` 无 auralink 记录 | lead / 21:37 |
+| D3 | 见 §4 | 通过 | `dumpsys package`：`versionCode=14`、`versionName=0.11.1-debug` | lead / 21:37 |
 | D4 | 见 §4 | 未验证 | — | — |
-| D5 | 见 §4 | 未验证 | — | — |
+| D5 | 见 §4 | 通过（用户目视） | 用户确认「我的」页有「知遥」卡片；未取截图（截屏通道超时） | user / 21:41 |
 | D6 | 见 §4 | 未验证 | — | — |
 | D7 | 见 §4 | 未验证 | — | — |
 | D8 | 见 §4 | 未验证 | — | — |
