@@ -3,6 +3,7 @@ package dev.auralink.data
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -18,7 +19,15 @@ class TokenVault(context: Context) {
     private val appContext = context.applicationContext
 
     val available: Boolean
-        get() = runCatching { getOrCreateKey() }.isSuccess
+        get() = try {
+            getOrCreateKey()
+            true
+        } catch (e: Exception) {
+            // 曾经用 runCatching 静默吞掉原因，界面只能看到「安全存储不可用」而无法定位。
+            // 这里只记异常类型与消息，不打印任何 token 内容。
+            Log.w(LOG_TAG, "Keystore 不可用，token 降级为内存态：" + e.javaClass.simpleName + ": " + e.message, e)
+            false
+        }
 
     fun seal(plaintext: String): String = TokenCipher.encrypt(plaintext, getOrCreateKey())
 
@@ -43,6 +52,7 @@ class TokenVault(context: Context) {
     }
 
     private companion object {
+        const val LOG_TAG = "TokenVault"
         const val KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "auralink_token_vault_v1"
     }
