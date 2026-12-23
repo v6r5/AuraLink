@@ -31,3 +31,5 @@ text="展开能力明细"
 - 门禁（本机实跑）：`:app:testDebugUnitTest` 254 项，failures 0、errors 0；`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,559,099 B。
 - 未验证：真机连接与 D8/D11 复验（无 adb 通道）；Z-06 关闭条件仍待库里 `hosts.token` 出现 `enc:v1:` 前缀。
 - 合并：fast-forward 到 `main`；无 PR（写权限缺口 Z-04）。
+- 合并与推送：`main` 快进到 `7c47fc6` 并推送 `origin/main`（`121ee2c..7c47fc6`）。
+- 全量门禁（合并后本机复跑）：契约 24/24（`contract.test.mjs`）+ 15/15（`manifest.test.mjs`）、适配层 118/118、后端 66/66、Android 254/254；`:app:assembleDebug` BUILD SUCCESSFUL。
