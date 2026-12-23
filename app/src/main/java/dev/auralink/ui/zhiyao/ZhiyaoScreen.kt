@@ -40,6 +40,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -236,7 +238,12 @@ private fun ChatTab(
                             color = if (user) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.width(280.dp)
+                            modifier = Modifier
+                                .width(280.dp)
+                                // 气泡此前不进无障碍树，读屏与自动化都取不到对话内容（Z-07）。
+                                .semantics {
+                                    contentDescription = (if (user) "我：" else "知遥：") + message.content
+                                }
                         ) {
                             Text(
                                 message.content,
