@@ -64,6 +64,7 @@ import dev.auralink.data.HostProfile
 import dev.auralink.data.ParkApps
 import dev.auralink.data.ParkBootstrapStage
 import dev.auralink.data.ParkRootChoice
+import dev.auralink.data.ParkTiers
 import dev.auralink.data.MemoryItem
 import dev.auralink.data.ParkState
 import dev.auralink.data.AgentInfo
@@ -3200,6 +3201,18 @@ internal fun ParkInline(
         text = "二选一互斥：「原生」不含完整版内容，默认「原生」。",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    // 档位安装计划：原生不装附加包；完整版需发布清单，缺清单则如实不可用。
+    val tierPlan = ParkTiers.plan(rootChoice, emptyList())
+    Text(
+        text = if (tierPlan.installable) {
+            if (tierPlan.installs.isEmpty()) "该档不安装任何附加包（仅壳 + 环境）"
+            else "将安装 " + tierPlan.installs.size + " 项附加包"
+        } else {
+            "该档暂不可用：" + tierPlan.unavailableReason
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = if (tierPlan.installable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
     )
     Spacer(Modifier.height(8.dp))
     when (state) {
