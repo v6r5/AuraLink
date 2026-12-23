@@ -24,3 +24,10 @@ text="展开能力明细"
 ```
 
 判定：折叠横幅已生效（31 项压成一行 + 展开按钮）；气泡语义未取到，因当时停在主机详情页而非知遥对话页。
+
+## 2026-12-24 集成分支 fix/zhiyao-integration-v2
+
+- 分支含 3 个提交：`cfa7826` 气泡补 semantics（Z-07）、`cfe25e1` seal/open 失败写日志、`2a21ba6` Cipher 自生成 IV（Z-06）。
+- 门禁（本机实跑）：`:app:testDebugUnitTest` 254 项，failures 0、errors 0；`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,559,099 B。
+- 未验证：真机连接与 D8/D11 复验（无 adb 通道）；Z-06 关闭条件仍待库里 `hosts.token` 出现 `enc:v1:` 前缀。
+- 合并：fast-forward 到 `main`；无 PR（写权限缺口 Z-04）。
