@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 增量8（v1.3 环境落位 + dsh-api 契约冻结与转发骨架，2026-12-23）
+- **v1.3 环境解包落位**：新增 `EnvironmentUnpack`（拒绝空名/绝对/盘符/反斜杠/`..`，2 GiB 上限，失败整体清理）+ 5 单测；VM `startParkEnvironment` 下载后解包到 `cacheDir/park/env`，**解包成功才算 envReady**。`a81fb65` `086847a`
+- **dsh-api 契约冻结**：`docs/SPEC-dsh-api-v1.md`（Typert Gateway 协议：`POST /api/<ns>/<method>`、`{args}`、`/api` 统一信任检查 + `remoteAccess.decide`、错误码 `gateway/*`、`session/*`；dsh 版本 0.3.0-rc.4；实测无 token 全 401、lib 内仅 `/api/remote.mux` 字面量）。`b95e1ce`
+- **dsh-api 转发骨架**：适配层非契约路由 `POST /dsh-api/call`（缺 provider 503 NO_PROVIDER；lookup-unavailable→503、session/not-found→404、其余 502）+ 4 测；数据层 `callDshApi`/`parseDshApiResult` + 单测。`693d640` `e39c5a4`
+- 验证（2026-12-23T09:21+08）：适配层 112/112、契约 39/39、后端 66/66、JVM 219/219、`:app:assembleDebug` 上轮 OK
+- 未完成：dsh-api 真实调用未取证（需 token，属凭据不读）；namespace/method 清单静态不可得；dsh-api VM/UI 未接；三选一未驱动差异化安装
+
+## [Unreleased]
+
 ### 增量7（记忆合并 UI 收口 · 契约 v1.2 七端点全链闭合，2026-12-23）
 - **v1.2 记忆合并 UI**：`MemoryRouteView` 条目复选 +「合并选中」（≥2 生效，先选者为保留目标）；VM `mergeMemory(targetId, version, absorbIds)`（门禁 memory-write、幂等键、成功后重读）；`onMergeMemories` 贯穿 HomeScreen→ConnectedContent→ExtensionRouteView→MemoryRouteView，MainActivity 接入。`e0a02c6`
 - **v1.2 记忆策略写 UI**：`saveMemoryPolicies(key=value 逐行)` + `memoryPolicySaveMessage`；记忆页策略编辑框 + 保存按钮。`a9b8534`
