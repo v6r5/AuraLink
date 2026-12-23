@@ -166,6 +166,8 @@ data class UiState(
     val memoryImportMessage: String? = null,
     val memoryPoliciesView: LoadState<MemoryPolicies> = LoadState.Idle,
     val memoryPolicySaveMessage: String? = null,
+    /** v1.4 dsh-api 转发结果（原始 JSON 文本；null=无结果）。 */
+    val dshApiResult: LoadState<String?> = LoadState.Idle,
     val persona: LoadState<Persona> = LoadState.Idle,
     val emotion: LoadState<Emotion> = LoadState.Idle,
     /** v0.11.2 模型与用量只读投影。 */
@@ -1657,6 +1659,24 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
                 is ApiResult.Success -> { _state.update { it.copy(memorySaveMessage = "已合并，吸收 " + result.value.absorbed.size + " 条") }; loadMemory() }
                 is ApiResult.Failure -> _state.update { it.copy(memorySaveMessage = result.displayMessage()) }
             }
+        }
+    }
+
+    /** v1.4 dsh-api 转发：namespace/method/args(JSON 文本,可空) → 结果四态；无 provider 时 503 原因透出。 */
+    fun callDshApi(namespace: String, method: String, argsJson: String?) {
+        val ns = namespace.trim()
+        val m = method.trim()
+        if (ns.isEmpty() || m.isEmpty()) { _state.update { it.copy(dshApiResult = LoadState.Failed("namespace/method 必填")) }; return }
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val args = runCatching { org.json.JSONObject(argsJson?.takeIf { it.isNotBlank() } ?: "{}") }.getOrElse {
+            _state.update { st -> st.copy(dshApiResult = LoadState.Failed("args 不是合法 JSON")) }
+            return
+        }
+        _state.update { it.copy(dshApiResult = LoadState.Loading) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).callDshApi(ns, m, args) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(dshApiResult = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
         }
     }
 
