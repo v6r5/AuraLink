@@ -1,6 +1,6 @@
 {
   "contract": "host-adapter",
-  "version": "1.2",
+  "version": "1.3",
   "status": "frozen",
   "frozenAt": "2026-12-22",
   "decisionRefs": [
@@ -372,6 +372,10 @@
     },
     "memory-write": {
       "label": "记忆写入",
+      "writable": true
+    },
+    "pull-requests": {
+      "label": "PR 列表、diff 与评论（不含合并）",
       "writable": true
     }
   },
@@ -4688,9 +4692,154 @@
         "能力 memory-write unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER / NOT_INSTALLED）；写失败不本地假成功"
       ]
     }
+  ,
+    {
+      "id": "pr-list",
+      "group": "pull-requests",
+      "method": "GET",
+      "path": "/pull-requests",
+      "system": false,
+      "capability": "pull-requests",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "query: status, projectId, cursor, limit",
+      "success": "200，data{items:[PullRequestSummary], nextCursor}；空数组仅在 availability=ready 时表示真的没有 PR",
+      "failureStates": [
+        { "http": 400, "code": "VERSION_UNSUPPORTED", "when": "X-Contract-Version 主版本与 /v1 不匹配", "baseline": true },
+        { "http": 400, "code": "VALIDATION_FAILED", "when": "缺少/格式错误的 X-Contract-Version 或必填参数", "baseline": true },
+        { "http": 401, "code": "UNAUTHENTICATED", "when": "缺少或无效 Bearer token", "baseline": true },
+        { "http": 403, "code": "FORBIDDEN", "when": "token 作用域不足或路径越出允许根", "baseline": true },
+        { "http": 429, "code": "RATE_LIMITED", "when": "超过宿主限流", "baseline": true },
+        { "http": 500, "code": "INTERNAL", "when": "适配层内部错误", "baseline": true },
+        { "http": 503, "code": "CAPABILITY_UNAVAILABLE", "reason": "NO_PROVIDER", "when": "宿主未注入 PR provider" }
+      ],
+      "degradation": [
+        "能力 pull-requests unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason；不得返回空列表冒充没有 PR"
+      ]
+    },
+    {
+      "id": "pr-get",
+      "group": "pull-requests",
+      "method": "GET",
+      "path": "/pull-requests/{prId}",
+      "system": false,
+      "capability": "pull-requests",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "路径参数 prId",
+      "success": "200，data{summary, files, checks}，每个块自带 availability",
+      "failureStates": [
+        { "http": 400, "code": "VERSION_UNSUPPORTED", "when": "X-Contract-Version 主版本与 /v1 不匹配", "baseline": true },
+        { "http": 400, "code": "VALIDATION_FAILED", "when": "缺少/格式错误的 X-Contract-Version 或必填参数", "baseline": true },
+        { "http": 401, "code": "UNAUTHENTICATED", "when": "缺少或无效 Bearer token", "baseline": true },
+        { "http": 403, "code": "FORBIDDEN", "when": "token 作用域不足或路径越出允许根", "baseline": true },
+        { "http": 429, "code": "RATE_LIMITED", "when": "超过宿主限流", "baseline": true },
+        { "http": 500, "code": "INTERNAL", "when": "适配层内部错误", "baseline": true },
+        { "http": 404, "code": "NOT_FOUND", "when": "prId 不存在" },
+        { "http": 503, "code": "CAPABILITY_UNAVAILABLE", "reason": "NO_PROVIDER", "when": "宿主未注入 PR provider" }
+      ],
+      "degradation": [
+        "能力 pull-requests unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER）",
+        "单块无来源仅该块 unavailable 且字段为 null，其余块照常返回"
+      ]
+    },
+    {
+      "id": "pr-diff",
+      "group": "pull-requests",
+      "method": "GET",
+      "path": "/pull-requests/{prId}/diff",
+      "system": false,
+      "capability": "pull-requests",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "路径参数 prId；可选 query: path, cursor",
+      "success": "200，data{files:[FileDiff], nextCursor}；FileDiff{path, additions, deletions, patch}",
+      "failureStates": [
+        { "http": 400, "code": "VERSION_UNSUPPORTED", "when": "X-Contract-Version 主版本与 /v1 不匹配", "baseline": true },
+        { "http": 400, "code": "VALIDATION_FAILED", "when": "缺少/格式错误的 X-Contract-Version 或必填参数", "baseline": true },
+        { "http": 401, "code": "UNAUTHENTICATED", "when": "缺少或无效 Bearer token", "baseline": true },
+        { "http": 403, "code": "FORBIDDEN", "when": "token 作用域不足或路径越出允许根", "baseline": true },
+        { "http": 429, "code": "RATE_LIMITED", "when": "超过宿主限流", "baseline": true },
+        { "http": 500, "code": "INTERNAL", "when": "适配层内部错误", "baseline": true },
+        { "http": 404, "code": "NOT_FOUND", "when": "prId 不存在" },
+        { "http": 503, "code": "CAPABILITY_UNAVAILABLE", "reason": "NO_PROVIDER", "when": "宿主未注入 PR provider" }
+      ],
+      "degradation": [
+        "能力 pull-requests unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER）",
+        "大 patch 分页返回，不截断成假完整 diff"
+      ]
+    },
+    {
+      "id": "pr-comments",
+      "group": "pull-requests",
+      "method": "GET",
+      "path": "/pull-requests/{prId}/comments",
+      "system": false,
+      "capability": "pull-requests",
+      "authScope": "read",
+      "writable": false,
+      "idempotencyKeyRequired": false,
+      "expectedVersionRequired": false,
+      "request": "路径参数 prId；可选 query: cursor, limit",
+      "success": "200，data{items:[Comment], nextCursor}",
+      "failureStates": [
+        { "http": 400, "code": "VERSION_UNSUPPORTED", "when": "X-Contract-Version 主版本与 /v1 不匹配", "baseline": true },
+        { "http": 400, "code": "VALIDATION_FAILED", "when": "缺少/格式错误的 X-Contract-Version 或必填参数", "baseline": true },
+        { "http": 401, "code": "UNAUTHENTICATED", "when": "缺少或无效 Bearer token", "baseline": true },
+        { "http": 403, "code": "FORBIDDEN", "when": "token 作用域不足或路径越出允许根", "baseline": true },
+        { "http": 429, "code": "RATE_LIMITED", "when": "超过宿主限流", "baseline": true },
+        { "http": 500, "code": "INTERNAL", "when": "适配层内部错误", "baseline": true },
+        { "http": 404, "code": "NOT_FOUND", "when": "prId 不存在" },
+        { "http": 503, "code": "CAPABILITY_UNAVAILABLE", "reason": "NO_PROVIDER", "when": "宿主未注入 PR provider" }
+      ],
+      "degradation": [
+        "能力 pull-requests unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER）",
+        "评论不可用时仅该块 unavailable，不伪造评论"
+      ]
+    },
+    {
+      "id": "pr-comment-create",
+      "group": "pull-requests",
+      "method": "POST",
+      "path": "/pull-requests/{prId}/comments",
+      "system": false,
+      "capability": "pull-requests",
+      "authScope": "write",
+      "writable": true,
+      "idempotencyKeyRequired": true,
+      "expectedVersionRequired": true,
+      "request": "body{body, filePath?, line?, expectedVersion}；Idempotency-Key 请求头",
+      "success": "200，data{commentId, version}",
+      "failureStates": [
+        { "http": 400, "code": "VERSION_UNSUPPORTED", "when": "X-Contract-Version 主版本与 /v1 不匹配", "baseline": true },
+        { "http": 400, "code": "VALIDATION_FAILED", "when": "缺少/格式错误的 X-Contract-Version 或必填参数", "baseline": true },
+        { "http": 401, "code": "UNAUTHENTICATED", "when": "缺少或无效 Bearer token", "baseline": true },
+        { "http": 403, "code": "FORBIDDEN", "when": "token 作用域不足或路径越出允许根", "baseline": true },
+        { "http": 429, "code": "RATE_LIMITED", "when": "超过宿主限流", "baseline": true },
+        { "http": 500, "code": "INTERNAL", "when": "适配层内部错误", "baseline": true },
+        { "http": 400, "code": "VALIDATION_FAILED", "reason": "EXPECTED_VERSION_REQUIRED", "when": "缺少 expectedVersion" },
+        { "http": 400, "code": "VALIDATION_FAILED", "reason": "IDEMPOTENCY_KEY_REQUIRED", "when": "缺少 Idempotency-Key" },
+        { "http": 409, "code": "CONFLICT", "reason": "VERSION_CONFLICT", "when": "PR 版本已变化" },
+        { "http": 503, "code": "CAPABILITY_UNAVAILABLE", "reason": "NO_PROVIDER", "when": "宿主未注入 PR provider" }
+      ],
+      "degradation": [
+        "能力 pull-requests unavailable → 503 CAPABILITY_UNAVAILABLE + details.reason（NO_PROVIDER）",
+        "写失败不本地假成功；失败保留同一 Idempotency-Key 便于重试",
+        "本端点只发评论；合并/关闭/批准不在契约内，走 /approvals 决策 + 人工操作"
+      ]
+    }
   ],
   "additiveNotesV11": "v1.1 只增：新增 10 端点 + chats/notifications/knowledge/feedback/diagnostics 能力键；/meta 追加 files.roots。不改既有 47 端点与字段语义。",
   "additiveNotesV12": [
     "v1.2 只增：notification-settings(GET/PUT)、memory-write(PUT/merge/import/policies GET/PUT) + 2 能力键"
+  ],
+  "additiveNotesV13": [
+    "v1.3 只增：pull-requests 能力键 + 5 端点（GET /pull-requests、GET /pull-requests/{prId}、GET /pull-requests/{prId}/diff、GET /pull-requests/{prId}/comments、POST /pull-requests/{prId}/comments）。明确无 merge/close/approve；合并走 /approvals 决策 + 人工操作。"
   ]
 }

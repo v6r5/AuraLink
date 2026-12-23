@@ -52,7 +52,7 @@ test('缺少 token → 401 UNAUTHENTICATED', async () => {
         assert.equal(body.error.code, 'UNAUTHENTICATED');
         assert.equal(body.error.retryable, false);
         assert.equal(body.data, undefined);
-        assert.equal(res.headers.get('x-contract-version'), '1.2');
+        assert.equal(res.headers.get('x-contract-version'), '1.3');
         assert.equal(res.headers.get('cache-control'), 'no-store');
     } finally {
         await server.close();
@@ -97,7 +97,7 @@ test('GET /meta 返回契约外壳与完整能力表（全部 unavailable/UNSUPP
         assert.equal(res.status, 200);
         const body = await res.json();
         assert.equal(body.hostId, 'host-test');
-        assert.equal(body.schemaVersion, '1.2');
+        assert.equal(body.schemaVersion, '1.3');
         assert.match(body.generatedAt, /^\d{4}-\d{2}-\d{2}T/);
         assert.equal(body.availability.status, 'ready');
         assert.deepEqual(body.availability.reasons, []);
@@ -106,7 +106,7 @@ test('GET /meta 返回契约外壳与完整能力表（全部 unavailable/UNSUPP
         assert.equal(body.data.hostKind, 'phone');
         assert.equal(body.data.dshVersion, '0.3.0-rc.2');
         assert.equal(body.data.adapterVersion, '0.1.0');
-        assert.deepEqual(body.data.contract, { major: 1, minor: 2 });
+        assert.deepEqual(body.data.contract, { major: 1, minor: 3 });
 
         const capabilities = body.data.capabilities;
         assert.ok(Object.keys(capabilities).length >= 20);

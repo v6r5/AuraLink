@@ -264,6 +264,16 @@ export function createAdapterHandler(options = {}) {
         typeof services.notificationSettingsProvider.put === 'function'
             ? services.notificationSettingsProvider
             : null;
+    // v1.3 PR 审核（只读 + 评论）：宿主提供 pullRequestsProvider 才声明可用；
+    // 缺 provider 时能力标 NO_PROVIDER，端点为 503，不伪造数据。
+    const pullRequestsProvider =
+        services.pullRequestsProvider &&
+        typeof services.pullRequestsProvider.list === 'function' &&
+        typeof services.pullRequestsProvider.get === 'function' &&
+        typeof services.pullRequestsProvider.diff === 'function' &&
+        typeof services.pullRequestsProvider.comments === 'function'
+            ? services.pullRequestsProvider
+            : null;
     // v0.24：详情只读（项目 / 智能体）与知识库文档列表（适配层先行）
     const projectProvider = pickReadonlyProvider(services.projectProvider);
     const agentProvider = pickReadonlyProvider(services.agentProvider);
@@ -348,6 +358,14 @@ export function createAdapterHandler(options = {}) {
         writable.add('notification-settings');
     } else {
         unavailableReasons.set('notification-settings', 'NO_PROVIDER');
+    }
+    // 契约 v1.3 的 PR 审核能力：本适配层尚无 git/PR 数据源，恒声明 NO_PROVIDER，
+    // 不伪造可用（客户端据此置灰并显示原因）。
+    if (pullRequestsProvider) {
+        supported.add('pull-requests');
+        writable.add('pull-requests');
+    } else {
+        unavailableReasons.set('pull-requests', 'NO_PROVIDER');
     }
     if (knowledgeProvider && typeof knowledgeProvider.listDocuments === 'function') {
         supported.add('documents');
@@ -2645,6 +2663,20 @@ export function createAdapterHandler(options = {}) {
             // 4b-mem-policies) 记忆策略（v1.2）：GET 读 / PUT 写
             if (path === '/memory-policies' && (method === 'GET' || method === 'PUT')) {
                 return handleMemoryPolicies(req, res, scope);
+            }
+
+            // 4c) PR 审核（契约 v1.3）：本适配层无 git/PR 数据源 → 恒 503，不伪造。
+            if (path === '/pull-requests' || /^\/pull-requests\/[^/]+(\/diff|\/comments)?$/.test(path)) {
+                if (!pullRequestsProvider) {
+                    return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '能力不可用：pull-requests', {
+                        reason: 'NO_PROVIDER',
+                        capability: 'pull-requests'
+                    });
+                }
+                return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', 'PR 提供方未接入路由', {
+                    reason: 'NOT_INSTALLED',
+                    capability: 'pull-requests'
+                });
             }
 
             // 4b-mem) 记忆写入（v1.2）：PUT /memories/{id}
