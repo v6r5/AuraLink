@@ -217,6 +217,7 @@ fun HomeScreen(
     onSaveMemoryPolicies: (String) -> Unit = {},
     onMergeMemories: (String, Int, List<String>) -> Unit = { _, _, _ -> },
     onCallDshApi: (String, String, String?) -> Unit = { _, _, _ -> },
+    onUploadAttachment: (String, String, Long, String) -> Unit = { _, _, _, _ -> },
     notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
     notifSaveMessage: String? = null,
     onLoadNotifSettings: () -> Unit = {},
@@ -395,7 +396,8 @@ fun HomeScreen(
                 onLoadMemoryPolicies = onLoadMemoryPolicies,
                 onSaveMemoryPolicies = onSaveMemoryPolicies,
                 onMergeMemories = onMergeMemories,
-                onCallDshApi = onCallDshApi
+                onCallDshApi = onCallDshApi,
+                onUploadAttachment = onUploadAttachment
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -488,6 +490,7 @@ private fun ConnectedContent(
     onSaveMemoryPolicies: (String) -> Unit,
     onMergeMemories: (String, Int, List<String>) -> Unit,
     onCallDshApi: (String, String, String?) -> Unit,
+    onUploadAttachment: (String, String, Long, String) -> Unit,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -621,6 +624,7 @@ private fun ConnectedContent(
                     onSubmitFeedback = onSubmitFeedback,
                     feedbackDetail = state.feedbackDetail,
                     feedbackAttachMessage = state.feedbackAttachMessage,
+                    onUploadAttachment = onUploadAttachment,
                     diagnosticsExportMessage = state.diagnosticsExportMessage,
                     onOpenFeedbackDetail = onOpenFeedbackDetail,
                     onExportDiagnostics = onExportDiagnostics,
@@ -1798,6 +1802,7 @@ private fun MineTab(
     onSaveNotifSettings: (NotificationSettings) -> Unit,
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
+    onUploadAttachment: (String, String, Long, String) -> Unit,
     diagnosticsExportMessage: String?,
     onOpenFeedbackDetail: (String) -> Unit,
     onExportDiagnostics: (String) -> Unit,
@@ -2152,7 +2157,25 @@ private fun MineTab(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onExportDiagnostics("feedback") }) { Text("导出诊断") }
-                Button(onClick = {}, enabled = false) { Text("附件上传（文件选择后续）") }
+                val safCtx = androidx.compose.ui.platform.LocalContext.current
+                val safLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+                ) { pickedUri ->
+                    if (pickedUri != null) {
+                        when (val picked = dev.auralink.data.SafAttachment.read(safCtx, pickedUri)) {
+                            is dev.auralink.data.SafAttachment.Result.Ok -> {
+                                val tid = (feedbackDetail as? LoadState.Ready)?.value?.id
+                                if (tid == null) {
+                                    android.widget.Toast.makeText(safCtx, "请先打开一条反馈再选附件", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    onUploadAttachment(tid, picked.name, picked.size, picked.sha256)
+                                }
+                            }
+                            is dev.auralink.data.SafAttachment.Result.Err -> android.widget.Toast.makeText(safCtx, (picked.code + " " + (picked.message ?: "")).trim(), android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                Button(onClick = { safLauncher.launch(arrayOf("*/*")) }) { Text("附件上传") }
             }
             diagnosticsExportMessage?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
