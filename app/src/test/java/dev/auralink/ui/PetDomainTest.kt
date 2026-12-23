@@ -122,14 +122,14 @@ class PetDomainTest {
         val registry = AppFeatures.registry
         val left = registry.sidebarEntries(SidebarSlot.LEFT_NAV)
         val labels = left.map { it.entry.label }
-        assertTrue(labels.containsAll(listOf("宠物小屋", "表达", "宠物设置", "记忆")))
+        assertTrue(labels.containsAll(listOf("宠物小屋", "表达", "宠物设置", "记忆", "知遥")))
         // 宠物三个入口都带子路径，能直接落到对应页。
         val petEntries = left.filter { it.module.id == AppFeatures.PET_MODULE_ID }
         assertEquals(setOf("house", "expression", "settings"), petEntries.map { it.entry.subPath }.toSet())
 
         val right = registry.sidebarEntries(SidebarSlot.RIGHT_BLOCK)
         assertEquals(
-            setOf(AppFeatures.PET_MODULE_ID, AppFeatures.MEMORY_MODULE_ID),
+            setOf(AppFeatures.PET_MODULE_ID, AppFeatures.MEMORY_MODULE_ID, AppFeatures.ZHIYAO_MODULE_ID),
             right.map { it.module.id }.toSet()
         )
         assertTrue(right.all { it.availability is Availability.Available })
@@ -138,9 +138,9 @@ class PetDomainTest {
     @Test
     fun workbenchCardsAppearInMeSlot() {
         val cards = AppFeatures.registry.workbenchCards(WorkbenchSlot.ME_AFTER_TOOLS)
-        assertEquals(2, cards.size)
+        assertEquals(3, cards.size)
         assertEquals(
-            setOf(AppFeatures.PET_MODULE_ID, AppFeatures.MEMORY_MODULE_ID),
+            setOf(AppFeatures.PET_MODULE_ID, AppFeatures.MEMORY_MODULE_ID, AppFeatures.ZHIYAO_MODULE_ID),
             cards.map { it.module.id }.toSet()
         )
         // 空注册表时不占位（Phase 4 约束）。

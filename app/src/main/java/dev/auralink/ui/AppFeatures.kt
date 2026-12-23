@@ -20,6 +20,7 @@ import dev.auralink.ui.shell.WorkbenchSlot
 object AppFeatures {
     const val PET_MODULE_ID = "pet"
     const val MEMORY_MODULE_ID = "memory"
+    const val ZHIYAO_MODULE_ID = "zhiyao"
 
     private val petModule = FeatureModule(
         id = PET_MODULE_ID,
@@ -60,5 +61,20 @@ object AppFeatures {
         route = FeatureRoute(basePath = "/ext/memory")
     )
 
-    val registry: FeatureRegistry = FeatureRegistry(listOf(petModule, memoryModule))
+
+    private val zhiyaoModule = FeatureModule(
+        id = ZHIYAO_MODULE_ID,
+        title = "知遥",
+        icon = "遥",
+        parentCore = CoreTab.ME,
+        order = 30,
+        entries = listOf(
+            FeatureEntry.SidebarNav(SidebarSlot.LEFT_NAV, "知遥", order = 5),
+            FeatureEntry.SidebarNav(SidebarSlot.RIGHT_BLOCK, "知遥状态", order = 30),
+            FeatureEntry.WorkbenchCard(WorkbenchSlot.ME_AFTER_TOOLS, "知遥", order = 30)
+        ),
+        route = FeatureRoute(basePath = "/ext/zhiyao")
+    )
+
+    val registry: FeatureRegistry = FeatureRegistry(listOf(petModule, memoryModule, zhiyaoModule))
 }

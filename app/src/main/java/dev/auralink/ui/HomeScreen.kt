@@ -120,6 +120,7 @@ import dev.auralink.ui.shell.TaskFilters
 import dev.auralink.ui.shell.ToolSlot
 import dev.auralink.ui.shell.WorkbenchSlot
 import dev.auralink.ui.shell.routeTitle
+import dev.auralink.ui.zhiyao.ZhiyaoScreen
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -906,6 +907,8 @@ private fun ExtensionRouteView(
                 policySaveMessage = state.memoryPolicySaveMessage,
                 onMergeMemories = onMergeMemories
             )
+
+            AppFeatures.ZHIYAO_MODULE_ID -> ZhiyaoScreen()
 
             else -> Column(
                 modifier = Modifier
