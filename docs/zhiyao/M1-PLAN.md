@@ -41,5 +41,8 @@ tools/build-android-local.sh :app:assembleDebug
 
 ## 5. 本轮落地状态
 
-- 已在 `feature/zhiyao-m1` 完成 A/B/C/D 的可编译纵切；单测与 assembleDebug 通过。
-- PR 阻塞：本机无 `gh`/GitHub 凭据，远端为 `v6r5/AuraLink`，不能推送或开 PR。
+- 2026-12-23 以 `origin/main`（`dde79b8`）为基线重建三条 clean 分支，逐层 cherry-pick，逐支双绿后按 fast-forward 合入 `main`：`3f39f73` data → `7048bd8` ui → `7907b38` register，`main` 末位提交 `7907b38`。
+- 验证（各分支合入前跑）：`:app:testDebugUnitTest` data 253 / ui 253 / register 254 项，failures 0、errors 0；`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,557,188 B。合入后 `main` 与 `7907b38` tree 哈希一致，构建 UP-TO-DATE。
+- 变更面：12 个文件（3 改 9 增），未触 `contract-v1/`、`build.gradle.kts`、版本号与底部导航。
+- 未做：真机安装验证；真实模型调用与流式输出；M1.7–M1.13 模块。缺口登记见 [GAP-BACKLOG.md](GAP-BACKLOG.md)。
+- 历史分支 `feature/zhiyao-m1-data`、`-ui`、`-register`、`feature/zhiyao-m1` 保留未删，仅作历史。

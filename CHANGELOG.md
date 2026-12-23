@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 增量16（知遥 M1 最小闭环合入 main，2026-12-23）
+
+- **模块**：`FeatureModule(id=zhiyao, parentCore=ME)` 注册扩展路由 `/ext/zhiyao`，入口在左栏与「我的」工作台卡片。`3f39f73` `7048bd8` `7907b38`
+- **数据**：独立 `zhiyao.db`（`ZhiyaoStore`）+ 仓库/抽取/对话服务；`ZhiyaoModels`、`ZhiyaoExtractor`、`ZhiyaoRepository`、`ZhiyaoConversationService`、`ZhiyaoCompanion`。
+- **界面**：`ZhiyaoScreen`——本地对话、记忆候选确认/拒绝/编辑/软删、关键词与状态筛选、2D 识海节点图。
+- **验证（2026-12-23，本地）**：`:app:testDebugUnitTest` data 253 / ui 253 / register 254 项，failures 0、errors 0；`:app:assembleDebug` BUILD SUCCESSFUL；APK 11,557,188 B。合入后 `main` 与 `7907b38` tree 哈希一致，构建 UP-TO-DATE。
+- **并入方式**：从 `origin/main`（`dde79b8`）重建 clean 分支逐层 cherry-pick，fast-forward 合入；未走 PR（凭据无 PR 写权限）。变更面 12 文件（3 改 9 增），未触契约、依赖与版本号。
+- 未完成：真机安装验证；真实模型调用与流式输出（本地模式，界面已标注）；M1.7–M1.13 模块。缺口见 `docs/zhiyao/GAP-BACKLOG.md`。
+
 ### 增量15（契约 v1.3：PR 审核端点，minor-additive，2026-12-23）
 - **契约**：`host-adapter-contract.v1.json` 1.2→1.3；端点 64→69；能力键 29→30（+`pull-requests`）；`additiveNotesV13`。
 - **新增 5 端点**：`GET /pull-requests`、`GET /pull-requests/{prId}`、`GET /pull-requests/{prId}/diff`、`GET /pull-requests/{prId}/comments`、`POST /pull-requests/{prId}/comments`（写，需 `Idempotency-Key`+`expectedVersion`）。**无 merge/close/approve**。
