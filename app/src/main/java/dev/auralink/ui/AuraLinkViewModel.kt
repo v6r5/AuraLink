@@ -2377,9 +2377,11 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    parkInstaller.downloadEnvironment(context, env) { percent ->
+                    val zip = parkInstaller.downloadEnvironment(context, env) { percent ->
                         _state.update { s -> if (s.parkStage == ParkBootstrapStage.ENVIRONMENT) s.copy(parkEnvProgress = percent) else s }
                     }
+                    // v1.3 落位：下载后解包；失败抛 ParkFailure，整体清理由解包器负责
+                    dev.auralink.data.EnvironmentUnpack.unpack(zip, java.io.File(context.cacheDir, "park/env"))
                 }
                 _state.update { it.copy(parkEnvReady = true, parkStage = ParkBootstrapStage.DONE, parkEnvProgress = 100, parkMessage = "环境已就绪") }
             } catch (error: ParkFailure) {
