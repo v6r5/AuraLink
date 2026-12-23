@@ -10,7 +10,7 @@
 - **M1.8 今日同行**（`a8ca3a7`）：知遥「今日」页签聚合问候、关系版本、候选记忆、今日任务、待审批与最近关系事件；宿主不可用时原样透传原因码。
 - **M1.9 任务星图**（`dd1d96b`）：知遥「星图」页签投影宿主任务列表，按项目分簇（含未归属），支持状态/项目/标题筛选；契约缺失的优先级、截止时间、依赖关系、审批状态、执行结果显式列为缺口，不用空值冒充。
 - **验证（2026-12-24，本地）**：`:app:testDebugUnitTest --rerun-tasks --no-build-cache` 274 项，failures 0、errors 0（46 个测试类）；`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,021,570 B。
-- 合并：M1.9 以 fast-forward 合入 `main`（\`a8ca3a7..f84ad43\`）；合并后全量门禁复查：契约 24/24、适配层 118/118、后端 66/66、Android 274/274，`:app:assembleDebug` BUILD SUCCESSFUL。
+- 合并：M1.9 以 fast-forward 合入 `main`（`a8ca3a7..f84ad43`）；合并后全量门禁复查：契约 24/24、适配层 118/118、后端 66/66、Android 274/274，`:app:assembleDebug` BUILD SUCCESSFUL。
 - 未完成：真机验收（Z-02）、真实模型调用（Z-01）、M1.10–M1.13 模块。
 ### 增量16（知遥 M1 最小闭环合入 main，2026-12-23）
 
