@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.auralink.data.ApprovalPage
+import dev.auralink.data.ProjectInfo
 import dev.auralink.data.TaskPage
 import dev.auralink.ui.LoadState
 import dev.auralink.zhiyao.ZhiyaoCompanion
@@ -89,7 +90,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun ZhiyaoScreen(
     tasks: LoadState<TaskPage> = LoadState.Idle,
-    approvals: LoadState<ApprovalPage> = LoadState.Idle
+    approvals: LoadState<ApprovalPage> = LoadState.Idle,
+    projects: LoadState<List<ProjectInfo>> = LoadState.Idle
 ) {
     val context = LocalContext.current
     val repository = remember { ZhiyaoStore(context) }
@@ -104,6 +106,8 @@ fun ZhiyaoScreen(
     var input by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<ZhiyaoMemoryStatus?>(null) }
+    var projectQuery by remember { mutableStateOf("") }
+    var projectStatus by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ZhiyaoMemory?>(null) }
     var deleting by remember { mutableStateOf<ZhiyaoMemory?>(null) }
@@ -166,6 +170,7 @@ fun ZhiyaoScreen(
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("识海") })
             Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("今日") })
             Tab(selected = tab == 4, onClick = { tab = 4 }, text = { Text("星图") })
+            Tab(selected = tab == 5, onClick = { tab = 5 }, text = { Text("项目") })
         }
 
         when (tab) {
@@ -226,6 +231,14 @@ fun ZhiyaoScreen(
                 onStatus = { starStatus = it },
                 onProject = { starProject = it },
                 onQuery = { starQuery = it }
+        )
+
+        5 -> ProjectsTab(
+                projects = zhiyaoProjectsOf(projects, projectStatus, projectQuery),
+                status = projectStatus,
+                query = projectQuery,
+                onStatus = { projectStatus = it },
+                onQuery = { projectQuery = it }
             )
         }
     }

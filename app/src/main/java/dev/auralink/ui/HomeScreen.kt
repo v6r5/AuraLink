@@ -933,7 +933,11 @@ private fun ExtensionRouteView(
                 onMergeMemories = onMergeMemories
             )
 
-            AppFeatures.ZHIYAO_MODULE_ID -> ZhiyaoScreen(tasks = state.tasks, approvals = state.approvals)
+            AppFeatures.ZHIYAO_MODULE_ID -> ZhiyaoScreen(
+                tasks = state.tasks,
+                approvals = state.approvals,
+                projects = state.projectsView
+            )
 
             else -> Column(
                 modifier = Modifier
