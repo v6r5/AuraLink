@@ -56,6 +56,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import dev.auralink.data.DshApiNamespace
 import dev.auralink.data.FrontMode
 import dev.auralink.data.HostLine
 import dev.auralink.data.HostLines
@@ -218,6 +219,8 @@ fun HomeScreen(
     onMergeMemories: (String, Int, List<String>) -> Unit = { _, _, _ -> },
     onCallDshApi: (String, String, String?) -> Unit = { _, _, _ -> },
     onUploadAttachment: (String, String, Long, String) -> Unit = { _, _, _, _ -> },
+    onLoadDshNamespaces: () -> Unit = {},
+    dshNamespaces: LoadState<List<dev.auralink.data.DshApiNamespace>> = LoadState.Idle,
     notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
     notifSaveMessage: String? = null,
     onLoadNotifSettings: () -> Unit = {},
@@ -397,7 +400,9 @@ fun HomeScreen(
                 onSaveMemoryPolicies = onSaveMemoryPolicies,
                 onMergeMemories = onMergeMemories,
                 onCallDshApi = onCallDshApi,
-                onUploadAttachment = onUploadAttachment
+                onUploadAttachment = onUploadAttachment,
+                onLoadDshNamespaces = onLoadDshNamespaces,
+                dshNamespaces = dshNamespaces
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -491,6 +496,8 @@ private fun ConnectedContent(
     onMergeMemories: (String, Int, List<String>) -> Unit,
     onCallDshApi: (String, String, String?) -> Unit,
     onUploadAttachment: (String, String, Long, String) -> Unit,
+    onLoadDshNamespaces: () -> Unit,
+    dshNamespaces: LoadState<List<DshApiNamespace>>,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -625,6 +632,8 @@ private fun ConnectedContent(
                     feedbackDetail = state.feedbackDetail,
                     feedbackAttachMessage = state.feedbackAttachMessage,
                     onUploadAttachment = onUploadAttachment,
+                    onLoadDshNamespaces = onLoadDshNamespaces,
+                    dshNamespaces = dshNamespaces,
                     diagnosticsExportMessage = state.diagnosticsExportMessage,
                     onOpenFeedbackDetail = onOpenFeedbackDetail,
                     onExportDiagnostics = onExportDiagnostics,
@@ -1803,6 +1812,8 @@ private fun MineTab(
     feedbackDetail: LoadState<FeedbackDetail?>,
     feedbackAttachMessage: String?,
     onUploadAttachment: (String, String, Long, String) -> Unit,
+    onLoadDshNamespaces: () -> Unit,
+    dshNamespaces: LoadState<List<DshApiNamespace>>,
     diagnosticsExportMessage: String?,
     onOpenFeedbackDetail: (String) -> Unit,
     onExportDiagnostics: (String) -> Unit,
@@ -2297,7 +2308,20 @@ private fun MineTab(
             androidx.compose.material3.OutlinedTextField(value = dshNs, onValueChange = { dshNs = it }, label = { Text("namespace，如 sessions") }, modifier = Modifier.fillMaxWidth())
             androidx.compose.material3.OutlinedTextField(value = dshMethod, onValueChange = { dshMethod = it }, label = { Text("method，如 list") }, modifier = Modifier.fillMaxWidth())
             androidx.compose.material3.OutlinedTextField(value = dshArgs, onValueChange = { dshArgs = it }, label = { Text("args（JSON）") }, modifier = Modifier.fillMaxWidth())
-            Row { TextButton(onClick = { onCallDshApi(dshNs, dshMethod, dshArgs) }) { Text("调用") } }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { onCallDshApi(dshNs, dshMethod, dshArgs) }) { Text("调用") }
+                TextButton(onClick = { onLoadDshNamespaces() }) { Text("列出命名空间") }
+            }
+            when (val ns = dshNamespaces) {
+                LoadState.Idle -> {}
+                LoadState.Loading -> Text("读取中…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is LoadState.Failed -> Text("不可用：" + ns.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                is LoadState.Ready -> if (ns.value.isEmpty()) {
+                    Text("清单为空（宿主未反射到 namespace）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text(ns.value.joinToString("\n") { it.namespace + " → " + it.methods.joinToString(",") }.take(2000), style = MaterialTheme.typography.labelSmall)
+                }
+            }
             when (val v = dshApiResult) {
                 LoadState.Idle -> Text("未调用", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LoadState.Loading -> Text("调用中…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

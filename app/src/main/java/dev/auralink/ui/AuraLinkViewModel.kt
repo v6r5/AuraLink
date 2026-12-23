@@ -10,6 +10,7 @@ import dev.auralink.data.ApprovalPage
 import dev.auralink.data.AuditEntry
 import dev.auralink.data.BriefFields
 import dev.auralink.data.DispatchBrief
+import dev.auralink.data.DshApiNamespace
 import dev.auralink.data.BackendHealth
 import dev.auralink.data.BackendHealthClient
 import dev.auralink.data.EventFeed
@@ -168,6 +169,8 @@ data class UiState(
     val memoryPolicySaveMessage: String? = null,
     /** v1.4 dsh-api 转发结果（原始 JSON 文本；null=无结果）。 */
     val dshApiResult: LoadState<String?> = LoadState.Idle,
+    /** v1.4 dsh-api 命名空间清单（只读）。 */
+    val dshNamespaces: LoadState<List<DshApiNamespace>> = LoadState.Idle,
     val persona: LoadState<Persona> = LoadState.Idle,
     val emotion: LoadState<Emotion> = LoadState.Idle,
     /** v0.11.2 模型与用量只读投影。 */
@@ -1663,6 +1666,17 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** v1.4 dsh-api 转发：namespace/method/args(JSON 文本,可空) → 结果四态；无 provider 时 503 原因透出。 */
+    /** v1.4 dsh-api 列命名空间（只读；插件未加载时 503 原因透出）。 */
+    fun loadDshApiNamespaces() {
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        _state.update { it.copy(dshNamespaces = LoadState.Loading) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).listDshApiNamespaces() }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            _state.update { it.copy(dshNamespaces = when (result) { is ApiResult.Success -> LoadState.Ready(result.value); is ApiResult.Failure -> LoadState.Failed(result.displayMessage()) }) }
+        }
+    }
+
     fun callDshApi(namespace: String, method: String, argsJson: String?) {
         val ns = namespace.trim()
         val m = method.trim()
