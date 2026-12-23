@@ -49,7 +49,7 @@
 - G-46 ~~页面可见时拉 `/events` 增量 + `gap` 全量重取~~ **已实现（v0.7）**：适配层快照差分 + `ev:<seq>` 游标，App 侧 `EventFeed` 合并/去重/断档重取；剩余：SSE/WebSocket 推送不做（ADR 0004）
 
 ### v0.5（运维可观测）
-- G-09 只读监控面板（复用 `GET /maintenance` 的 health/services，先不新增端点）
+- G-09 只读监控面板（复用 `GET /maintenance` 的 health/services，先不新增端点）——**已实现**：`HostApi.fetchMaintenance`（`parseMaintenance`）+ VM `maintenanceView` + MineTab「服务状态（只读）」卡 `MaintenanceRows`，另含 `GET /maintenance/backups` 备份列表；未新增端点。
 - G-11 日志轮转 + 关键词告警 + 单任务日志导出
 - G-25 本地审计事件（连接/写操作）；G-31 跨实例汇总面板
 - G-12 沙箱自动拉起（沙箱侧守护，B；与 G-10 探活分工）
