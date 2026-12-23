@@ -510,6 +510,7 @@ private fun ConnectedContent(
     val route = state.route
 
     Column(modifier = Modifier.fillMaxSize()) {
+        val unavailableCapabilities = meta.capabilities.filter { it.status != "ready" }
         val warnings = buildList {
             if (meta.availability.status != "ready") {
                 add("能力表状态：${meta.availability.status}${reasonSuffix(meta.availability.reasons)}")
@@ -523,18 +524,25 @@ private fun ConnectedContent(
             if (state.tokenVaultDegraded) {
                 add("token 安全存储不可用：token 仅保存在内存中，重启 App 后需要重新输入")
             }
-            val unavailable = meta.capabilities.filter { it.status != "ready" }
-            if (unavailable.isNotEmpty()) {
-                add(
-                    "不可用能力：" + unavailable.joinToString("、") {
-                        "${CapabilityLabels.label(it.key)}（${it.reasons.firstOrNull() ?: it.status}）"
-                    }
-                )
+            if (unavailableCapabilities.isNotEmpty()) {
+                // 能力缺失动辄 30 条，横幅默认只报数量与前 3 项，明细按需展开；数据本身不缩水。
+                val labels = unavailableCapabilities.map { CapabilityLabels.label(it.key) }
+                val head = labels.take(3).joinToString("、")
+                val rest = if (labels.size > 3) " 等 ${labels.size} 项" else ""
+                add("不可用能力：$head$rest")
             }
             val badDependencies = health.dependencies.filter { it.status != "ok" }
             if (badDependencies.isNotEmpty()) {
                 add("依赖异常：" + badDependencies.joinToString("、") { "${it.name}（${it.status}）" })
             }
+        }
+
+        val capabilityDetail = if (unavailableCapabilities.size > 3) {
+            unavailableCapabilities.joinToString("、") {
+                "${CapabilityLabels.label(it.key)}（${it.reasons.firstOrNull() ?: it.status}）"
+            }
+        } else {
+            null
         }
 
         if (warnings.isNotEmpty()) {
@@ -543,12 +551,29 @@ private fun ConnectedContent(
                 color = MaterialTheme.colorScheme.errorContainer
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    var showCapabilityDetail by remember { mutableStateOf(false) }
                     warnings.forEach { warning ->
                         Text(
                             text = "• $warning",
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.bodySmall
                         )
+                    }
+                    if (capabilityDetail != null) {
+                        TextButton(onClick = { showCapabilityDetail = !showCapabilityDetail }) {
+                            Text(
+                                text = if (showCapabilityDetail) "收起能力明细" else "展开能力明细",
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (showCapabilityDetail) {
+                            Text(
+                                text = capabilityDetail,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
             }
