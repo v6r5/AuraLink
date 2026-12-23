@@ -33,3 +33,11 @@ text="展开能力明细"
 - 合并：fast-forward 到 `main`；无 PR（写权限缺口 Z-04）。
 - 合并与推送：`main` 快进到 `7c47fc6` 并推送 `origin/main`（`121ee2c..7c47fc6`）。
 - 全量门禁（合并后本机复跑）：契约 24/24（`contract.test.mjs`）+ 15/15（`manifest.test.mjs`）、适配层 118/118、后端 66/66、Android 254/254；`:app:assembleDebug` BUILD SUCCESSFUL。
+
+## 2026-12-24 M1.7 关系模型与时间线（数据层）
+
+- 分支 `feature/zhiyao-m1.7-data`：8 维关系状态（初值 0.5）、关系事件（9 类）、单事件单维度位移封顶 0.05、状态钳制 0..1；事件与状态同事务写入。
+- `zhiyao.db` 版本 1→2：新增 `zhiyao_relation_state`（单行）与 `zhiyao_relation_events`，`onUpgrade` 只增量建表，不重建、不清空对话与记忆。
+- 门禁：`:app:testDebugUnitTest` 260 项（新增 `ZhiyaoRelationTest` 6 项），failures 0、errors 0；`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,559,099 B。
+- 未做：时间线 UI 与入口（下一分支）；自动生成关系事件需另立 SPEC。
+- 未验证：SQLite 迁移无 JVM/Robolectric 覆盖，仅编译级；真机 v1→v2 升级后旧数据保留——构建通过，待真机验证。

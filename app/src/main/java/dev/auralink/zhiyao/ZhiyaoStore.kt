@@ -47,10 +47,12 @@ class ZhiyaoStore(context: Context) : SQLiteOpenHelper(
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX idx_zhiyao_memories_status ON zhiyao_memories(status, created_at DESC)")
+        createRelationSchema(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // 知遥库独立演进；M1 仅 v1。后续迁移按版本追加，不清空用户数据。
+        // 知遥库独立演进：按版本追加，只做增量，不清空用户数据。
+        if (oldVersion < 2) createRelationSchema(db)
     }
 
     override suspend fun messages(limit: Int): List<ZhiyaoMessage> = withContext(Dispatchers.IO) {
@@ -206,6 +208,139 @@ class ZhiyaoStore(context: Context) : SQLiteOpenHelper(
         Unit
     }
 
+    override suspend fun relation(): ZhiyaoRelationState = withContext(Dispatchers.IO) {
+        writableDatabase.readRelation()
+    }
+
+    override suspend fun relationEvents(limit: Int): List<ZhiyaoRelationEvent> =
+        withContext(Dispatchers.IO) {
+            val out = mutableListOf<ZhiyaoRelationEvent>()
+            readableDatabase.query(
+                "zhiyao_relation_events",
+                EVENT_COLUMNS,
+                null,
+                null,
+                null,
+                null,
+                "occurred_at DESC, rowid DESC",
+                limit.toString()
+            ).use { cursor ->
+                while (cursor.moveToNext()) out.add(cursor.toRelationEvent())
+            }
+            out
+        }
+
+    override suspend fun appendRelationEvent(
+        type: ZhiyaoRelationEventType,
+        title: String,
+        description: String,
+        emotion: String,
+        impact: Map<ZhiyaoRelationDimension, Double>,
+        evidenceIds: List<String>,
+        visibility: String,
+        editable: Boolean
+    ): ZhiyaoRelationEvent = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val event = ZhiyaoRelationEvent(
+            id = "rel_evt_${UUID.randomUUID()}",
+            occurredAt = now,
+            type = type,
+            title = title,
+            description = description,
+            emotion = emotion,
+            impact = impact,
+            evidenceIds = evidenceIds,
+            visibility = visibility,
+            editable = editable
+        )
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val next = ZhiyaoRelationRules.applyImpact(db.readRelation(), impact, now)
+            db.insertOrThrow("zhiyao_relation_events", null, event.valuesRow())
+            db.update("zhiyao_relation_state", next.valuesRow(), "id = ?", arrayOf("1"))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        event
+    }
+
+    private fun SQLiteDatabase.readRelation(): ZhiyaoRelationState =
+        query(
+            "zhiyao_relation_state",
+            RELATION_COLUMNS,
+            "id = ?",
+            arrayOf("1"),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            if (cursor.moveToNext()) {
+                cursor.toRelationState()
+            } else {
+                ZhiyaoRelationRules.baseline(System.currentTimeMillis()).also { seed ->
+                    insertWithOnConflict(
+                        "zhiyao_relation_state",
+                        null,
+                        seed.valuesRow(),
+                        SQLiteDatabase.CONFLICT_IGNORE
+                    )
+                }
+            }
+        }
+
+    private fun ZhiyaoRelationState.valuesRow(): ContentValues = ContentValues().apply {
+        put("id", 1)
+        for (dimension in ZhiyaoRelationDimension.entries) put(dimension.key, get(dimension))
+        put("updated_at", updatedAt)
+        put("version", version)
+    }
+
+    private fun ZhiyaoRelationEvent.valuesRow(): ContentValues = ContentValues().apply {
+        put("id", id)
+        put("occurred_at", occurredAt)
+        put("type", type.name)
+        put("title", title)
+        put("description", description)
+        put("emotion", emotion)
+        put("impact", impact.entries.joinToString(",") { (dimension, delta) -> dimension.key + "=" + delta })
+        put("evidence_ids", evidenceIds.joinToString(","))
+        put("visibility", visibility)
+        put("editable", if (editable) 1 else 0)
+    }
+
+    private fun Cursor.toRelationState(): ZhiyaoRelationState {
+        val cursor = this
+        return ZhiyaoRelationState(
+            values = ZhiyaoRelationDimension.entries.associateWith {
+                cursor.getDouble(cursor.getColumnIndexOrThrow(it.key))
+            },
+            updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow("updated_at")),
+            version = cursor.getInt(cursor.getColumnIndexOrThrow("version"))
+        )
+    }
+
+    private fun Cursor.toRelationEvent(): ZhiyaoRelationEvent = ZhiyaoRelationEvent(
+        id = getString(getColumnIndexOrThrow("id")),
+        occurredAt = getLong(getColumnIndexOrThrow("occurred_at")),
+        type = ZhiyaoRelationEventType.valueOf(getString(getColumnIndexOrThrow("type"))),
+        title = getString(getColumnIndexOrThrow("title")),
+        description = getString(getColumnIndexOrThrow("description")),
+        emotion = getString(getColumnIndexOrThrow("emotion")),
+        impact = getString(getColumnIndexOrThrow("impact")).split(',')
+            .filter { it.isNotBlank() }
+            .associate { pair ->
+                val parts = pair.split('=', limit = 2)
+                val dimension = ZhiyaoRelationDimension.fromKey(parts[0])
+                requireNotNull(dimension) { "未知关系维度：" + parts[0] } to parts[1].toDouble()
+            },
+        evidenceIds = getString(getColumnIndexOrThrow("evidence_ids")).split(',')
+            .filter { it.isNotBlank() },
+        visibility = getString(getColumnIndexOrThrow("visibility")),
+        editable = getInt(getColumnIndexOrThrow("editable")) != 0
+    )
+
     private fun ZhiyaoMemory.values(): ContentValues = ContentValues().apply {
         put("id", id)
         put("content", content)
@@ -240,12 +375,67 @@ class ZhiyaoStore(context: Context) : SQLiteOpenHelper(
         deletedAt = if (isNull(9)) null else getLong(9)
     )
 
+    private fun createRelationSchema(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS zhiyao_relation_state (
+                id INTEGER PRIMARY KEY NOT NULL,
+                trust REAL NOT NULL,
+                intimacy REAL NOT NULL,
+                familiarity REAL NOT NULL,
+                collaboration REAL NOT NULL,
+                emotionalStability REAL NOT NULL,
+                boundaryRespect REAL NOT NULL,
+                communicationQuality REAL NOT NULL,
+                sharedExperience REAL NOT NULL,
+                updated_at INTEGER NOT NULL,
+                version INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS zhiyao_relation_events (
+                id TEXT PRIMARY KEY NOT NULL,
+                occurred_at INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                emotion TEXT NOT NULL,
+                impact TEXT NOT NULL,
+                evidence_ids TEXT NOT NULL DEFAULT '',
+                visibility TEXT NOT NULL,
+                editable INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_zhiyao_relation_events_at " +
+                "ON zhiyao_relation_events(occurred_at DESC)"
+        )
+        db.insertWithOnConflict(
+            "zhiyao_relation_state",
+            null,
+            ZhiyaoRelationRules.baseline(System.currentTimeMillis()).valuesRow(),
+            SQLiteDatabase.CONFLICT_IGNORE
+        )
+    }
+
     companion object {
         private const val DB_NAME = "zhiyao.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private val MEMORY_COLUMNS = arrayOf(
             "id", "content", "category", "status", "confidence",
             "source_type", "source_id", "created_at", "updated_at", "deleted_at"
+        )
+        private val RELATION_COLUMNS = arrayOf(
+            "id", "trust", "intimacy", "familiarity", "collaboration",
+            "emotionalStability", "boundaryRespect", "communicationQuality",
+            "sharedExperience", "updated_at", "version"
+        )
+        private val EVENT_COLUMNS = arrayOf(
+            "id", "occurred_at", "type", "title", "description", "emotion",
+            "impact", "evidence_ids", "visibility", "editable"
         )
     }
 }

@@ -12,12 +12,28 @@ interface ZhiyaoRepository {
     suspend fun updateMemory(id: String, content: String)
     suspend fun deleteMemory(id: String)
     suspend fun searchMemories(query: String): List<ZhiyaoMemory>
+
+    suspend fun relation(): ZhiyaoRelationState
+    suspend fun relationEvents(limit: Int = 100): List<ZhiyaoRelationEvent>
+    suspend fun appendRelationEvent(
+        type: ZhiyaoRelationEventType,
+        title: String,
+        description: String,
+        emotion: String,
+        impact: Map<ZhiyaoRelationDimension, Double>,
+        evidenceIds: List<String> = emptyList(),
+        visibility: String = "private",
+        editable: Boolean = true
+    ): ZhiyaoRelationEvent
 }
 
 /** 内存实现：单测与无 SQLite 环境下的降级；不用于生产持久化。 */
 class ZhiyaoInMemoryRepository : ZhiyaoRepository {
     private val messageList = mutableListOf<ZhiyaoMessage>()
     private val memoryList = mutableListOf<ZhiyaoMemory>()
+
+    private var relationState = ZhiyaoRelationRules.baseline(System.currentTimeMillis())
+    private val relationEventList = mutableListOf<ZhiyaoRelationEvent>()
 
     override suspend fun messages(limit: Int): List<ZhiyaoMessage> =
         messageList.takeLast(limit)
@@ -88,6 +104,39 @@ class ZhiyaoInMemoryRepository : ZhiyaoRepository {
         return memoryList.filter {
             it.status != ZhiyaoMemoryStatus.DELETED && it.content.contains(q, ignoreCase = true)
         }
+    }
+
+    override suspend fun relation(): ZhiyaoRelationState = relationState
+
+    override suspend fun relationEvents(limit: Int): List<ZhiyaoRelationEvent> =
+        relationEventList.asReversed().take(limit)
+
+    override suspend fun appendRelationEvent(
+        type: ZhiyaoRelationEventType,
+        title: String,
+        description: String,
+        emotion: String,
+        impact: Map<ZhiyaoRelationDimension, Double>,
+        evidenceIds: List<String>,
+        visibility: String,
+        editable: Boolean
+    ): ZhiyaoRelationEvent {
+        val now = System.currentTimeMillis()
+        relationState = ZhiyaoRelationRules.applyImpact(relationState, impact, now)
+        val event = ZhiyaoRelationEvent(
+            id = newId("rel_evt"),
+            occurredAt = now,
+            type = type,
+            title = title,
+            description = description,
+            emotion = emotion,
+            impact = impact,
+            evidenceIds = evidenceIds,
+            visibility = visibility,
+            editable = editable
+        )
+        relationEventList.add(event)
+        return event
     }
 
     private fun updateStatus(id: String, status: ZhiyaoMemoryStatus) {
