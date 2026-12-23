@@ -56,6 +56,7 @@ text="展开能力明细"
 - 分支 `feature/zhiyao-m1.9-starmap`（`dd1d96b`）：知遥页签新增「星图」，投影宿主任务列表，按项目分簇，支持状态/项目/标题筛选。
 - 新增 `ZhiyaoStarMap.kt`：纯函数 `ZhiyaoStarMapComposer`，只映射契约 v1 `TaskSummary` 真实字段；优先级/截止时间/依赖关系/审批状态/执行结果以 `GAPS` 显式声明缺失原因，不伪造。
 - 门禁（本机实跑，强制去缓存）：`:app:testDebugUnitTest --rerun-tasks --no-build-cache` 274 项 / 0 failures / 0 errors（46 个测试类，新增 `ZhiyaoStarMapTest` 7 项）；`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,021,570 B。
+- 全量门禁（本分支，未触及契约/适配层/后端）：契约 39/39、适配层 118/118、后端 66/66、Android 274/274，均 0 失败。
 - 缺口：`Z-09` 任务看板只在 `docs/zhiyao-rules-v2`，主线无看板可勾；`Z-10` 需求台账与任务树在仓库外，CHANGELOG 此前停在增量16。
 - 未验证：真机页面渲染与筛选交互未验（无 adb 通道）——构建通过，待真机验证。未推送、未合并。
 
