@@ -20,6 +20,14 @@
 - **真实调用证明**：需 `http://127.0.0.1:3080/?token=…` 的 token；token 属凭据，按规则不读取凭据文件，需用户提供或由 App 侧已存 token 注入。
 - 版本号取值：dsh `0.3.0-rc.4`（`@deepseek-ai/dsh/package.json`）。
 
+
+## 5. 实测记录（2026-12-23，凭用户提供的本机 token）
+- `GET /?token=***` → **303**，下发会话 cookie（`dsh-au`）；携 cookie `GET /` → **200**（前端 HTML）。
+- 携 cookie `GET /api`、`/api/remote.mux`、`/api/sessions/list`、`POST /api` → **404 not found**（已过鉴权，属真实无此路由）。
+- 携 cookie 对 `/api/remote.mux` 发 WebSocket 升级 → **`101 Switching Protocols`**，`Sec-WebSocket-Accept` 校验通过。
+- 结论：本实例 **不存在** `POST /api/<namespace>/<method>` 的 HTTP RPC；dsh-api 唯一真实入口为 WS `/api/remote.mux`。
+- 状态：**传输层已接通**（认证 + 握手成功）；**业务方法调用未通**（WS 帧协议/codec 未实现），不计「已接通」。
+
 ## 4. 与 AuraLink 现状的关系
 - 现有 `adapters/auralink-host-adapter` 走 `/host-adapter/v1/*` 自有契约（v1.2，64 端点），**与 dsh-api 是两套接口面**；本文件仅冻结 dsh-api 侧，不动既有契约。
 - 接入顺序（待批）：adapter 增加 `/api` 透传或按需投影 → DTO/parse → VM → UI；本轮仅完成契约冻结，未写代码。
