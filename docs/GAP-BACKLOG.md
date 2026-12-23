@@ -42,9 +42,9 @@
 
 ### v0.4（能把双环境用起来）
 - G-20 多主机列表/分组/切换（P0）
-- G-21 连接健康探测与离线标记（前台轻量探活，指数退避，不做后台轮询——A19 口径）
+- G-21 连接健康探测与离线标记（前台轻量探活，指数退避，不做后台轮询——A19 口径）——**已实现**：`HealthProbe`（基础 60s、封顶 5min、连续 3 次判离线）+ VM `startHealthLoop()`（成功清计数/`becameOnline`，失败 `becameOffline` 审计 `health_offline`）+ 简报横幅「主机离线：连续 N 次探活失败」(`HomeScreen.kt:518`)。
 - G-22 通知按主机分渠道（可单独静音）
-- G-23 当前实例醒目标识（本地/远程不混）
+- G-23 当前实例醒目标识（本地/远程不混）——**已实现**：`instanceBadge()/isLoopbackHost()`（`HealthProbe.kt` 末尾），用于顶栏 hostLabel (`HomeScreen.kt:279`)、详情「实例」行 (`:1856`)、状态文案 (`:3140`)。
 - G-24 token 迁 Keystore；备份导出脱敏
 - G-46 ~~页面可见时拉 `/events` 增量 + `gap` 全量重取~~ **已实现（v0.7）**：适配层快照差分 + `ev:<seq>` 游标，App 侧 `EventFeed` 合并/去重/断档重取；剩余：SSE/WebSocket 推送不做（ADR 0004）
 
