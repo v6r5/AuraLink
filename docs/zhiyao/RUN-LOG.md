@@ -60,3 +60,11 @@ text="展开能力明细"
 - 缺口：`Z-09` 任务看板只在 `docs/zhiyao-rules-v2`，主线无看板可勾；`Z-10` 需求台账与任务树在仓库外，CHANGELOG 此前停在增量16。
 - 未验证：真机页面渲染与筛选交互未验（无 adb 通道）——构建通过，待真机验证。未推送、未合并。
 
+
+## 2026-12-24 M1.9 合入 main 与主线看板重建
+
+- 合并：`git merge --ff-only feature/zhiyao-m1.9-starmap`，`main` `a8ca3a7`→`f84ad43`（4 提交：星图实现、门禁与 CHANGELOG、M1-PLAN 状态、四门禁记录）。
+- 重复声明核查：`AuraLinkViewModel.kt` 及 `app/src` 全量 grep `pullRequests` / `PullRequest` 均为 0 处，原阻塞已不存在，未改代码。
+- 全量门禁（main 本机实跑）：契约 24/24、适配层 118/118、后端 66/66、Android 274/274（46 类，0 failures / 0 errors），`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,021,570 B。
+- 看板：在 `main` 重建 `docs/zhiyao/TASK-BOARD.md`（不搬 `docs/zhiyao-rules-v2` 旧版），关闭 `Z-09`。
+- 未验证：真机安装与交互（Z-02，无 adb 通道）；SQLite v1→v2 升级仍待真机。
