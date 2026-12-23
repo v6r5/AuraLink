@@ -1,7 +1,6 @@
-# 提案：契约 v1.2（minor-additive）— PR 审核端点
+# 提案：契约 v1.3（minor-additive）— PR 审核端点
 
-> 状态：**提案，未批准** · 2026-12-23 · 依据 `docs/constitution.md` §四（15–18）、`docs/SPEC-multi-agent-routing-v0.1.md` §12 G-1
-> 约束：不改 `contract-v1/host-adapter-contract.v1.json`（真源），批准后再走版本流程同步 JSON、契约测试与假宿主。
+> 状态：**已批准并落地**（用户批准 2026-12-23；基线为 v1.2 / 64 端点）· 依据 `docs/constitution.md` §四（15–18）、`docs/SPEC-multi-agent-routing-v0.1.md` §12 G-1
 
 ## 1. 缺口（实测依据）
 
@@ -29,17 +28,18 @@
 
 ## 4. 版本与兼容
 
-- 契约 `1.0` → `1.2`（minor-additive；`1.1` 已被反馈域占用，编号需按实际已发布版本核对后落定）。
+- 契约 `1.2` → `1.3`（minor-additive；v1.1 已被反馈域、v1.2 已被通知设置/记忆写占用，故取 1.3）。
 - APP 1.x 不硬编码 minor：以 `/meta` 能力表判断 `pull-requests` 是否存在（宪法 15）。
 - 旧宿主（无该能力）与旧客户端（不请求）双向兼容，无破坏性变更。
 
-## 5. 落地清单（批准后执行）
+## 5. 落地记录（2026-12-23 已完成 1–3，4–5 未做）
 
-1. 改 `contract-v1/host-adapter-contract.v1.json`（JSON 真源，不可手改以外的流程）。
-2. `contract-v1/tests/contract.test.mjs` 增用例：端点存在性、鉴权作用域、`writable` 需 `Idempotency-Key`、能力 unavailable → 503。
-3. `contract-v1/lib/mock-host.mjs` 注入假 PR 提供方（1 条 PR、1 个文件 diff、1 条评论）。
-4. `adapters/auralink-host-adapter` 挂 `pull-requests` 能力声明。
-5. 之后才可写 PR 审核页 UI。
+1. ✅ `contract-v1/host-adapter-contract.v1.json`：version 1.2→1.3，端点 64→69，能力键 29→30（+ `pull-requests`），增 `additiveNotesV13`。
+2. ✅ `contract-v1/tests/contract.test.mjs`：版本/端点总数/能力键/必备端点/响应头断言同步；`node --test` **24/24 通过**。
+3. ✅ 假宿主：`contract-v1/lib/mock-host.mjs` 增 `pullRequests` provider 与 5 条路由（含 503 NO_PROVIDER）；`tools/dev-mock-host.mjs` 增 `--pr` 演示数据（1 PR / 1 diff / 1 评论）。
+   实测（端口 4010 `--pr`）：list 200、diff 200、评论 POST 200 返回 `{"commentId":"c-2","version":2}`、未知 prId 404；无 provider（端口 4011）→ 503 `CAPABILITY_UNAVAILABLE` + `details.reason=NO_PROVIDER`。
+4. ⬜ 适配层 `adapters/auralink-host-adapter` 尚未声明 `pull-requests` 能力（需宿主具备 git/PR 数据源，未核实）。
+5. ⬜ PR 审核页 UI 未做（等 4）。
 
 ## 6. 未验证 / 待确认
 

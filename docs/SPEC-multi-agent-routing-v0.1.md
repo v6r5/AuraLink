@@ -125,7 +125,7 @@ L0–L4 只是界面措辞，**不引入新字段**。判级函数输入契约�
 
 | 编号 | 缺口 | 需要什么 |
 | --- | --- | --- |
-| G-1 | 原文 §8.1/§11.3 的 PR 链路在契约中无对应端点 | 契约 additive minor 提案（`/pull-requests` 或复用以任务产出块），走 `docs/constitution.md` §四 |
+| G-1 | 原文 §8.1/§11.3 的 PR 链路在契约中无对应端点 | **已闭合（契约侧）**：v1.3 minor-additive 落 5 个 PR 端点 + `pull-requests` 能力键，契约测试 24/24（见 `docs/PROPOSAL-contract-v1.3-pr-review.md` §5）。剩余：适配层能力声明与 PR 页 UI 未做 |
 | G-2 | 专业 Agent（小说/绘图/视频/软件）在宿主侧是否存在可派发模板 | 需查宿主 `dispatch` 能力声明实测，未验证 |
 | G-3 | 「待审批」与具体 approvalId 的映射字段 | 需读 `/inbox` 真实响应样本，当前只有五类描述 |
 

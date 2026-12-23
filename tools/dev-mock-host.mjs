@@ -2,7 +2,7 @@
 /**
  * 本地联调用假宿主（契约 v1）。默认监听 127.0.0.1:3999，避免与 DSH 的 3080 冲突。
  *
- *   node tools/dev-mock-host.mjs [port] [--approvals] [--memory] [--pet]
+ *   node tools/dev-mock-host.mjs [port] [--approvals] [--memory] [--pet] [--pr]
  *
  * 在 App 里填：http://127.0.0.1:3999  token: fake-read-token（仅读）/ fake-write-token（写）
  * 加 --approvals 时注入 2 条示例审批，/meta 的 approvals 能力变为 ready+writable，供真机冒烟演示。
@@ -139,8 +139,72 @@ function createDemoEmotionProvider() {
     };
 }
 
+/** 演示 PR 提供方：1 条 PR、1 个文件 diff、1 条评论；只读 + 评论写入，无 merge。 */
+function createDemoPrProvider() {
+    const state = {
+        version: 1,
+        comments: [
+            {
+                id: 'c-1',
+                author: 'review-agent',
+                body: '这个分支只改了 RequestRouter，范围可控。',
+                createdAt: new Date().toISOString()
+            }
+        ]
+    };
+    const summary = {
+        id: 'pr-demo-1',
+        title: 'auto/ai-fix-routing: 补齐 CI 缺项',
+        branch: 'auto/ai-fix-routing',
+        baseBranch: 'main',
+        status: 'open',
+        version: 1,
+        author: 'code-agent',
+        additions: 36,
+        deletions: 4,
+        createdAt: new Date().toISOString()
+    };
+    const files = [
+        {
+            path: 'app/src/main/java/dev/auralink/data/RequestRouter.kt',
+            additions: 36,
+            deletions: 4,
+            patch: '@@ -1,4 +1,36 @@ +// demo patch'
+        }
+    ];
+    return {
+        async list() {
+            return [{ ...summary, version: state.version }];
+        },
+        async get(id) {
+            if (id !== 'pr-demo-1') return null;
+            return {
+                summary: { ...summary, version: state.version },
+                files,
+                checks: [{ name: 'unit', status: 'passed', conclusion: 'success' }]
+            };
+        },
+        async diff(id) {
+            return id === 'pr-demo-1' ? files : null;
+        },
+        async comments(id) {
+            return id === 'pr-demo-1' ? state.comments : null;
+        },
+        async comment(id, body) {
+            if (id !== 'pr-demo-1') return null;
+            const commentId = 'c-' + (state.comments.length + 1);
+            state.comments = state.comments.concat([
+                { id: commentId, author: 'me', body: body.body, createdAt: new Date().toISOString() }
+            ]);
+            state.version += 1;
+            return { commentId, version: state.version };
+        }
+    };
+}
+
 const args = process.argv.slice(2);
 const withApprovals = args.includes('--approvals');
+const withPr = args.includes('--pr');
 const withMemory = args.includes('--memory');
 const withPet = args.includes('--pet');
 const portArg = args.find((arg) => /^\d+$/.test(arg));
@@ -152,7 +216,8 @@ const host = await startMockHost({
     ...(withMemory ? { memory: createDemoMemoryProvider() } : {}),
     ...(withPet
         ? { persona: createDemoPersonaProvider(), emotion: createDemoEmotionProvider() }
-        : {})
+        : {}),
+    ...(withPr ? { pullRequests: createDemoPrProvider() } : {})
 });
 console.log(`mock host 已启动：http://127.0.0.1:${port}`);
 console.log(`契约地址：${host.baseUrl}`);
@@ -161,6 +226,11 @@ if (withApprovals) {
     console.log('已注入示例审批：ap-demo-1、ap-demo-2（GET /approvals 可用）');
 } else {
     console.log('未注入审批提供方：GET /approvals 返回 503 NO_PROVIDER（加 --approvals 可启用）');
+}
+if (withPr) {
+    console.log('已注入示例 PR：pr-demo-1（GET /pull-requests 可用）');
+} else {
+    console.log('未注入 PR 提供方：GET /pull-requests 返回 503 NO_PROVIDER（加 --pr 可启用）');
 }
 if (withMemory) {
     console.log('已注入演示记忆：3 条（GET /memory 可用）');

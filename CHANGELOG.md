@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 增量15（契约 v1.3：PR 审核端点，minor-additive，2026-12-23）
+- **契约**：`host-adapter-contract.v1.json` 1.2→1.3；端点 64→69；能力键 29→30（+`pull-requests`）；`additiveNotesV13`。
+- **新增 5 端点**：`GET /pull-requests`、`GET /pull-requests/{prId}`、`GET /pull-requests/{prId}/diff`、`GET /pull-requests/{prId}/comments`、`POST /pull-requests/{prId}/comments`（写，需 `Idempotency-Key`+`expectedVersion`）。**无 merge/close/approve**。
+- **假宿主**：`mock-host.mjs` 增 `pullRequests` provider 与 5 条路由；`dev-mock-host.mjs` 增 `--pr` 演示数据。
+- 验证（2026-12-23）：契约 `node --test` **24/24**；冒烟 4010（`--pr`）list/diff 200、评论 POST 200 `{"commentId":"c-2","version":2}`、未知 prId 404；4011（无 provider）→ 503 `CAPABILITY_UNAVAILABLE` `details.reason=NO_PROVIDER`。
+- 未完成：适配层未声明 `pull-requests` 能力；PR 审核页 UI 未做；宿主是否具备 git/PR 数据源未核实。
+
 ### 增量14（档位安装计划：原生零附加包，2026-12-23）
 - **纯逻辑**：`ParkTierPlan` + `ParkTiers.plan(choice, bundledPacks)`——`USE_NOW` 恒返回空安装清单（用户裁定「原生什么都不装」）；`FULL` 无清单返回 `NO_MANIFEST` 并标不可用，有清单则全装；+ 单测（原生恒空、无清单不可用、有清单全装）。`f71c7f9`
 - **UI**：详情页与 `ParkScreen` 确认区各显示一行档位计划（原生「不安装任何附加包（仅壳+环境）」；完整版缺清单显示「暂不可用：未配置发布清单」）。`6b1e9fe` `144aaca`

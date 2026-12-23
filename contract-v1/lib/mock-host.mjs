@@ -25,6 +25,13 @@ function sendError(res, status, code, message, details){
   send(res, status, errorRes(code, message, details));
 }
 
+/** 能力不可用（未注入 provider）→ 503 CAPABILITY_UNAVAILABLE + details.reason。 */
+function capabilityUnavailable(capability){
+  const e = errorRes('CAPABILITY_UNAVAILABLE', '能力不可用：' + capability);
+  e.details = { ...(e.details || {}), reason: 'NO_PROVIDER', capability };
+  return e;
+}
+
 async function readJson(req){
   let raw = '';
   for await (const chunk of req) raw += chunk;
@@ -193,8 +200,8 @@ function metaWithProviders(meta, providers){
   return clone;
 }
 
-export async function startMockHost({ port = 0, approvals = null, memory = null, persona = null, emotion = null } = {}){
-  const providers = { approvals, memory, persona, emotion };
+export async function startMockHost({ port = 0, approvals = null, memory = null, persona = null, emotion = null, pullRequests = null } = {}){
+  const providers = { approvals, memory, persona, emotion, pullRequests };
   const idempotency = new Map();
   const server = http.createServer(async (req, res) => {
     try {
@@ -232,6 +239,48 @@ export async function startMockHost({ port = 0, approvals = null, memory = null,
       if(method === 'GET' && path.startsWith('/operations/')){
         if(path === '/operations/op_dispatch_1') return send(res, 200, operationsSucceeded);
         return send(res, 404, notFoundError);
+      }
+
+      // ---- PR 审核（v1.3 只读三端点 + 评论写入；无 merge/close/approve） ----
+      const prMatch = /^\/pull-requests\/([^/]+)(\/diff|\/comments)?$/.exec(path);
+      if(method === 'GET' && path === '/pull-requests'){
+        if(!pullRequests) return send(res, 503, capabilityUnavailable('pull-requests'));
+        const items = await pullRequests.list();
+        return send(res, 200, base({ items: items || [], nextCursor: null }));
+      }
+      if(method === 'GET' && prMatch && !prMatch[2]){
+        if(!pullRequests) return send(res, 503, capabilityUnavailable('pull-requests'));
+        const one = await pullRequests.get(decodeURIComponent(prMatch[1]));
+        if(!one) return send(res, 404, notFoundError);
+        return send(res, 200, base({ summary: one.summary ?? null, files: one.files ?? null, checks: one.checks ?? null }));
+      }
+      if(method === 'GET' && prMatch && prMatch[2] === '/diff'){
+        if(!pullRequests) return send(res, 503, capabilityUnavailable('pull-requests'));
+        const files = await pullRequests.diff(decodeURIComponent(prMatch[1]));
+        if(files == null) return send(res, 404, notFoundError);
+        return send(res, 200, base({ files, nextCursor: null }));
+      }
+      if(method === 'GET' && prMatch && prMatch[2] === '/comments'){
+        if(!pullRequests) return send(res, 503, capabilityUnavailable('pull-requests'));
+        const items = await pullRequests.comments(decodeURIComponent(prMatch[1]));
+        if(items == null) return send(res, 404, notFoundError);
+        return send(res, 200, base({ items, nextCursor: null }));
+      }
+      if(method === 'POST' && prMatch && prMatch[2] === '/comments'){
+        if(!pullRequests) return send(res, 503, capabilityUnavailable('pull-requests'));
+        if(!requireWrite()) return;
+        const parsed = await readJson(req);
+        if(parsed.error) return sendError(res, 400, 'VALIDATION_FAILED', '请求体不是合法 JSON');
+        const body = parsed.body || {};
+        if(typeof body.body !== 'string' || !body.body.trim()){
+          return sendError(res, 400, 'VALIDATION_FAILED', 'body.body 必填');
+        }
+        if(body.expectedVersion === undefined){
+          return sendError(res, 400, 'VALIDATION_FAILED', 'expectedVersion 必填', { reason: 'EXPECTED_VERSION_REQUIRED' });
+        }
+        const created = await pullRequests.comment(decodeURIComponent(prMatch[1]), body);
+        if(!created) return send(res, 404, notFoundError);
+        return send(res, 200, base({ commentId: created.commentId, version: created.version }));
       }
 
       // ---- 收件箱 / 任务 / 审批 ----
