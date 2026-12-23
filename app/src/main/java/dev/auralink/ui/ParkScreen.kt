@@ -30,6 +30,7 @@ import dev.auralink.data.ParkApps
 import dev.auralink.data.ParkBootstrapStage
 import dev.auralink.data.ParkFailure
 import dev.auralink.data.ParkRootChoice
+import dev.auralink.data.ParkTiers
 import dev.auralink.data.ParkState
 
 /**
@@ -144,6 +145,17 @@ fun ParkScreen(
                 text = "二选一互斥：原生不包含完整版的功能与插件。默认「原生」。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val tierPlan = ParkTiers.plan(rootChoice, emptyList())
+            Text(
+                text = if (tierPlan.installable) {
+                    if (tierPlan.installs.isEmpty()) "该档不安装任何附加包（仅壳 + 环境）"
+                    else "将安装 " + tierPlan.installs.size + " 项附加包"
+                } else {
+                    "该档暂不可用：" + tierPlan.unavailableReason
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (tierPlan.installable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
             )
         }
 
