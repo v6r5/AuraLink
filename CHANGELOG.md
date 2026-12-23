@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 增量11（dsh-api 命名空间清单全链 + 实调指引，2026-12-23）
+- **数据层**：`listDshApiNamespaces()`、`DshApiNamespace(namespace, methods)`、`parseDshApiNamespaces()`（跳空 ns、缺数组→空表）+ 2 单测。`e63bc59`
+- **VM+UI**：`dshNamespaces` 四态 + `loadDshApiNamespaces()`；调试卡「列出命名空间」按钮与列表（空表显式说明，不伪造）；回调贯穿 HomeScreen/ConnectedContent/MineTab/MainActivity。`b6d50e5`
+- **实调指引**：`docs/GUIDE-dsh-api-verify.md`（宿主装 adapter → health → namespaces → 调试卡实调 + 503/404/502 排查）。`c14f10c`
+- 验证（2026-12-23T10:45+08）：`:app:testDebugUnitTest` BUILD SUCCESSFUL、JVM 223/223；适配层 115、契约 39、后端 66（上轮实测）
+- 未完成：dsh-api 真实业务调用未取证（本实例 `/api/*` 全 404，仅 WS `/api/remote.mux` 流式通道 101；需宿主装插件走 `ctx.remote`）
+
+## [Unreleased]
+
 ### 增量10（v1.5 SAF 附件：纯逻辑 + 读取器 + UI 接线，2026-12-23）
 - **纯逻辑**：`SafLimits`（8 MiB 上限、`safeName` 去路径分隔/控制字符、空名回退）+ 2 单测。`53dbc26`
 - **读取器**：`SafAttachment.read` 取 `DISPLAY_NAME`/`SIZE`，流式 SHA-256，超限拒绝，不落盘。`66af031`
