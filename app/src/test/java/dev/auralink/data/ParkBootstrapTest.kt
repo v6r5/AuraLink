@@ -51,4 +51,14 @@ class ParkBootstrapTest {
         assertEquals(ParkRootChoice.FULL, ParkRootChoice.byKey("full"))
         assertEquals(ParkRootChoice.USE_NOW, ParkRootChoice.byKey("bogus"))
     }
+
+    @Test
+    fun `末段只剩原生与完整版两项`() {
+        // 用户要求（2026-12-23）：只留原生与完整版，基础版已删除。
+        assertEquals(2, ParkRootChoice.entries.size)
+        assertEquals(listOf("use_now", "full"), ParkRootChoice.entries.map { it.key })
+        assertTrue(ParkRootChoice.entries.none { it.key == "basic" })
+        assertTrue(ParkRootChoice.entries.all { it.label.isNotBlank() })
+        assertEquals(ParkRootChoice.USE_NOW, ParkRootChoice.entries.first())
+    }
 }
