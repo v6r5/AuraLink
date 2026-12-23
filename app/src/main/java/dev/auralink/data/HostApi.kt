@@ -718,6 +718,11 @@ class HostApi(
         get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
 
     /** v1.4 dsh-api 转发（非契约路由；宿主未注入 provider 时 503 NO_PROVIDER）。返回 data.result 的 JSON 文本。 */
+    /** v1.4 dsh-api 命名空间清单（免 token 能力，来自插件内反射）。 */
+    fun listDshApiNamespaces(): ApiResult<List<DshApiNamespace>> {
+        return get("$baseUrl$ADAPTER_PREFIX/dsh-api/namespaces") { data, _ -> parseDshApiNamespaces(data) }
+    }
+
     fun callDshApi(namespace: String, method: String, args: JSONObject = JSONObject()): ApiResult<String?> {
         val body = JSONObject().put("namespace", namespace).put("method", method).put("args", args)
         return post(
@@ -1694,6 +1699,29 @@ internal fun parseLibraryItems(data: JSONObject): List<LibraryItem> {
             size = if (obj.has("size") && !obj.isNull("size")) obj.optLong("size") else null
         )
     }
+}
+
+/** v1.4 dsh-api 命名空间（只读清单条目）。 */
+data class DshApiNamespace(val namespace: String, val methods: List<String>)
+
+internal fun parseDshApiNamespaces(data: JSONObject): List<DshApiNamespace> {
+    val array = data.optJSONArray("namespaces") ?: return emptyList()
+    val out = ArrayList<DshApiNamespace>(array.length())
+    for (i in 0 until array.length()) {
+        val item = array.optJSONObject(i) ?: continue
+        val ns = item.optString("namespace", "").trim()
+        if (ns.isEmpty()) continue
+        val methodsArray = item.optJSONArray("methods")
+        val methods = ArrayList<String>()
+        if (methodsArray != null) {
+            for (j in 0 until methodsArray.length()) {
+                val m = methodsArray.optString(j, "").trim()
+                if (m.isNotEmpty()) methods.add(m)
+            }
+        }
+        out.add(DshApiNamespace(ns, methods))
+    }
+    return out
 }
 
 internal fun parseDshApiResult(data: JSONObject): String? {
