@@ -16,13 +16,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +63,10 @@ import dev.auralink.zhiyao.ZhiyaoMemoryStatus
 import dev.auralink.zhiyao.ZhiyaoMessage
 import dev.auralink.zhiyao.ZhiyaoRelationEvent
 import dev.auralink.zhiyao.ZhiyaoRelationState
+import dev.auralink.zhiyao.ZhiyaoStarMap
+import dev.auralink.zhiyao.ZhiyaoStarMapComposer
+import dev.auralink.zhiyao.ZhiyaoStarNode
+import dev.auralink.zhiyao.ZhiyaoStarProjectFilter
 import dev.auralink.zhiyao.ZhiyaoStore
 import dev.auralink.zhiyao.ZhiyaoTodayApproval
 import dev.auralink.zhiyao.ZhiyaoTodayBrief
@@ -131,6 +138,13 @@ fun ZhiyaoScreen(
         )
     }
 
+    var starStatus by remember { mutableStateOf<String?>(null) }
+    var starProject by remember { mutableStateOf<ZhiyaoStarProjectFilter>(ZhiyaoStarProjectFilter.All) }
+    var starQuery by remember { mutableStateOf("") }
+    val starMap = remember(tasks, starStatus, starProject, starQuery) {
+        zhiyaoStarMapOf(tasks, starStatus, starProject, starQuery)
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -151,6 +165,7 @@ fun ZhiyaoScreen(
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("记忆") })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("识海") })
             Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("今日") })
+            Tab(selected = tab == 4, onClick = { tab = 4 }, text = { Text("星图") })
         }
 
         when (tab) {
@@ -202,6 +217,16 @@ fun ZhiyaoScreen(
             2 -> SeaTab(memories = visible, query = query, onQuery = { query = it })
 
             3 -> TodayTab(brief = todayBrief, onOpenMemory = { tab = 1 })
+
+            4 -> StarMapTab(
+                map = starMap,
+                status = starStatus,
+                project = starProject,
+                query = starQuery,
+                onStatus = { starStatus = it },
+                onProject = { starProject = it },
+                onQuery = { starQuery = it }
+            )
         }
     }
 
@@ -648,3 +673,184 @@ private fun unavailableLabel(name: String, status: String, reasons: List<String>
 
 private fun formatOccurredAt(epochMillis: Long): String =
     Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+
+@Composable
+private fun StarMapTab(
+    map: ZhiyaoStarMap,
+    status: String?,
+    project: ZhiyaoStarProjectFilter,
+    query: String,
+    onStatus: (String?) -> Unit,
+    onProject: (ZhiyaoStarProjectFilter) -> Unit,
+    onQuery: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQuery,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            singleLine = true,
+            placeholder = { Text("搜索任务标题") }
+        )
+        if (!map.ready) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "不可用：${map.unavailableReason}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            return@Column
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(selected = status == null, onClick = { onStatus(null) }, label = { Text("全部") })
+            map.statusOptions.forEach { option ->
+                FilterChip(
+                    selected = status == option.status,
+                    onClick = { onStatus(option.status) },
+                    label = { Text("${option.status} ${option.count}") }
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = project == ZhiyaoStarProjectFilter.All,
+                onClick = { onProject(ZhiyaoStarProjectFilter.All) },
+                label = { Text("全部项目") }
+            )
+            map.projectOptions.forEach { id ->
+                FilterChip(
+                    selected = project == ZhiyaoStarProjectFilter.Project(id),
+                    onClick = { onProject(ZhiyaoStarProjectFilter.Project(id)) },
+                    label = { Text(id) }
+                )
+            }
+            if (map.hasUnassignedProject) {
+                FilterChip(
+                    selected = project == ZhiyaoStarProjectFilter.Unassigned,
+                    onClick = { onProject(ZhiyaoStarProjectFilter.Unassigned) },
+                    label = { Text("未归属") }
+                )
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Text(
+                    "进行中 ${map.unfinishedCount} 条 · 筛选后 ${map.nodes.size} 条",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (map.gaps.isNotEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                "契约未提供的星图维度",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            map.gaps.forEach { gap ->
+                                Text(
+                                    "${gap.dimension} — ${gap.reason}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (map.nodes.isEmpty()) {
+                item {
+                    Text(
+                        "没有匹配的任务",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            map.clusters.forEach { cluster ->
+                item(key = "cluster-${cluster.projectId ?: "unassigned"}") {
+                    Text(
+                        cluster.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                items(cluster.nodes, key = { it.id }) { node -> StarMapRow(node) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StarMapRow(node: ZhiyaoStarNode) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            Text(
+                node.title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                starRowDetail(node),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun starRowDetail(node: ZhiyaoStarNode): String = buildString {
+    append(node.status)
+    if (node.agentId != null) append(" · 智能体 ").append(node.agentId)
+    if (node.updatedAt != null) append(" · 更新 ").append(node.updatedAt)
+    if (node.version != null) append(" · v").append(node.version)
+}
+
+private fun zhiyaoStarMapOf(
+    tasks: LoadState<TaskPage>,
+    status: String?,
+    project: ZhiyaoStarProjectFilter,
+    query: String
+): ZhiyaoStarMap = when (tasks) {
+    is LoadState.Ready -> if (tasks.value.availability.status == "ready") {
+        ZhiyaoStarMapComposer.compose(
+            nodes = ZhiyaoStarMapComposer.fromTasks(tasks.value.items),
+            status = status,
+            projectFilter = project,
+            query = query
+        )
+    } else {
+        ZhiyaoStarMapComposer.compose(
+            nodes = null,
+            unavailableReason = unavailableLabel("任务", tasks.value.availability.status, tasks.value.availability.reasons)
+        )
+    }
+    is LoadState.Failed -> ZhiyaoStarMapComposer.compose(nodes = null, unavailableReason = tasks.message)
+    LoadState.Idle, LoadState.Loading -> ZhiyaoStarMapComposer.compose(
+        nodes = null,
+        unavailableReason = "宿主未连接或任务尚未加载"
+    )
+}
+
