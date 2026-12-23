@@ -27,6 +27,7 @@ fun WriteDialogs(
                     if (!target.isNullOrBlank()) append("目标：").append(target).append('\n')
                     append("任务：").append(confirm.taskId).append('\n')
                     append("动作：").append(actionLabel(confirm.action)).append('\n')
+                    append("端点：POST /tasks/{taskId}/actions · 作用域 write").append('\n')
                     append("期望版本：").append(confirm.expectedVersion)
                     if (confirm.action == "stop") {
                         append("\n\n注意：停止不可逆，确定继续？")
@@ -40,6 +41,7 @@ fun WriteDialogs(
                     if (!target.isNullOrBlank()) append("目标：").append(target).append('\n')
                     append("审批：").append(confirm.approvalId).append('\n')
                     append("决定：").append(if (confirm.decision == "approve") "同意" else "拒绝").append('\n')
+                    append("端点：POST /approvals/{approvalId}/decision · 作用域 write").append('\n')
                     append("期望版本：").append(confirm.expectedVersion)
                     if (confirm.reason.isNotBlank()) append("\n理由：").append(confirm.reason)
                 }

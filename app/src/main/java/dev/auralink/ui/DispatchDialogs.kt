@@ -51,7 +51,9 @@ fun DispatchDialogs(
         val structured = dispatch.mode == DispatchMode.STRUCTURED
         val issues = if (structured) DispatchBrief.issues(dispatch.fields) else emptyList()
         val suggestions = if (structured) DispatchBrief.suggestions(dispatch.fields) else emptyList()
-        val canProceed = if (structured) issues.isEmpty() else dispatch.goal.isNotBlank()
+        // FR-5：判定为 CLARIFY 时不给「下一步」——先让用户看清候选，不静默猜意图。
+        val canProceed = (if (structured) issues.isEmpty() else dispatch.goal.isNotBlank()) &&
+            dispatch.clarifyHint == null
         AlertDialog(
             onDismissRequest = { if (!dispatch.submitting) onClose() },
             title = { Text("派活") },
@@ -140,6 +142,13 @@ fun DispatchDialogs(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
+                    dispatch.clarifyHint?.let { hint ->
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     Text(
                         text = "下一步会再确认一次；确认后由宿主执行，App 不本地代执行。",
                         style = MaterialTheme.typography.labelSmall,
@@ -177,6 +186,13 @@ fun DispatchDialogs(
                         text = if (dispatch.mode == DispatchMode.STRUCTURED) "以下目标书将提交给宿主：" else "以下目标将提交给宿主：",
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    dispatch.routeNotice?.let { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = MaterialTheme.colorScheme.surfaceVariant,

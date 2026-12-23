@@ -57,6 +57,9 @@ import dev.auralink.data.FeaturePreset
 import dev.auralink.data.FeatureCatalog
 import dev.auralink.data.FeedbackDetail
 import dev.auralink.data.ProviderInfo
+import dev.auralink.data.RequestRouter
+import dev.auralink.data.RouteDecision
+import dev.auralink.data.RouteInput
 import dev.auralink.data.UsageInfo
 import dev.auralink.data.Persona
 import dev.auralink.data.ParkApps
@@ -299,7 +302,11 @@ data class DispatchUi(
     val submitting: Boolean = false,
     val error: String? = null,
     val receipt: String? = null,
-    val idempotencyKey: String? = null
+    val idempotencyKey: String? = null,
+    /** FR-2：由 RequestRouter 判定的「端点 · 作用域 · 确认要求」，只做展示。 */
+    val routeNotice: String? = null,
+    /** FR-5：判定为 CLARIFY 时的可选意图提示；非空时不得直接提交。 */
+    val clarifyHint: String? = null
 )
 
 /** 写操作（任务动作、审批决定）的确认与回执状态。 */
@@ -1116,7 +1123,18 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onDispatchGoalChange(value: String) {
-        _state.update { it.copy(dispatch = it.dispatch.copy(goal = value.take(2000), error = null)) }
+        _state.update {
+            val goal = value.take(2000)
+            val decision = routeDecisionFor(it, goal)
+            it.copy(
+                dispatch = it.dispatch.copy(
+                    goal = goal,
+                    error = null,
+                    routeNotice = decision?.summary(),
+                    clarifyHint = decision?.clarifyHint()
+                )
+            )
+        }
     }
 
     /** 切换派活方式：不丢弃另一种方式已填的内容。 */
@@ -1124,7 +1142,16 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         _state.update {
             val dispatch = it.dispatch
             val goal = if (mode == DispatchMode.STRUCTURED) DispatchBrief.compose(dispatch.fields) else dispatch.goal
-            it.copy(dispatch = dispatch.copy(mode = mode, goal = goal, error = null))
+            val decision = routeDecisionFor(it, goal)
+            it.copy(
+                dispatch = dispatch.copy(
+                    mode = mode,
+                    goal = goal,
+                    error = null,
+                    routeNotice = decision?.summary(),
+                    clarifyHint = decision?.clarifyHint()
+                )
+            )
         }
     }
 
@@ -1135,11 +1162,15 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
     fun onDispatchFieldChange(key: String, value: String) {
         _state.update {
             val fields = DispatchBrief.withField(it.dispatch.fields, key, value)
+            val goal = DispatchBrief.compose(fields)
+            val decision = routeDecisionFor(it, goal)
             it.copy(
                 dispatch = it.dispatch.copy(
                     fields = fields,
-                    goal = DispatchBrief.compose(fields),
-                    error = null
+                    goal = goal,
+                    error = null,
+                    routeNotice = decision?.summary(),
+                    clarifyHint = decision?.clarifyHint()
                 )
             )
         }
@@ -1162,6 +1193,10 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
         if (goal.isEmpty()) {
             _state.update { it.copy(dispatch = it.dispatch.copy(error = "请填写目标描述")) }
+            return
+        }
+        if (dispatch.clarifyHint != null) {
+            _state.update { it.copy(dispatch = it.dispatch.copy(error = dispatch.clarifyHint)) }
             return
         }
         val gate = capabilityFailureFor(snapshot, "dispatch", "派活")
@@ -1397,6 +1432,18 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         val summary = (snapshot.tasks as? LoadState.Ready)?.value?.items
             ?.firstOrNull { it.id == snapshot.selectedTaskId }
         return summary?.version ?: detail?.let { 0 } ?: 0
+    }
+
+    /** FR-2：把路由判定压成一行展示文本；未连接时按「能力未探测」处理，不据此拦截。 */
+    private fun routeDecisionFor(snapshot: UiState, goal: String): RouteDecision? {
+        if (goal.isBlank()) return null
+        val connection = snapshot.connection as? Connection.Connected
+        val caps = connection?.meta?.capabilities
+            ?.filter { it.status == "ready" }
+            ?.map { it.key }
+            ?.toSet()
+            ?: emptySet()
+        return RequestRouter.route(RouteInput(text = goal, capabilities = caps))
     }
 
     private fun capabilityFailureFor(snapshot: UiState, key: String, label: String): String? {

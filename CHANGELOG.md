@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### 增量12（多智能体路由：判定 + 确认框提示 + clarify 候选，2026-12-23）
+- **规格**：`docs/SPEC-multi-agent-routing-v0.1.md`——废止外部方案文档 §4/§4.1/§5.2/§6/§9.1/§13（任务总线、消息总线、记忆三层、Dart 目录），改为控制台侧路由与审核策略，绑定契约 v1 的 `/inbox` `/tasks` `/dispatch` `/approvals` `/memory` `/files/*`。
+- **判定纯逻辑**：`RequestRouter.route(RouteInput)` → `RouteDecision`（端点/能力/作用域/是否需审批/规则 id/原因/候选），规则 R1–R8，无 Android 依赖。
+- **FR-2**：`RouteDecision.summary()` 给「端点 · 作用域 · 确认要求」；`DispatchUi.routeNotice` 在目标改动/切模式/结构化字段三处重算，派活确认框显示；写操作确认框显示真实端点行。
+- **FR-5**：`ClarifyOption(intent,label,routeType)` + `clarifyCandidates()` + `clarifyHint()`；派活表单显示候选，`CLARIFY` 时「下一步」置灰，`requestDispatchConfirm` 同口径拦截。单一表示，未保留并行的字符串列表。
+- **单测**：`RequestRouterTest` 23 例（规则 R1–R8、summary、候选、clarifyHint、能力门禁、记忆优先）。
+- 验证（2026-12-23T03:59Z）：`:app:testDebugUnitTest` BUILD SUCCESSFUL in 46s；JVM **246/246**、41 类 fail 0（`TEST-dev.auralink.data.RequestRouterTest.xml` tests=23 failures=0 errors=0）。
+- **FR-3/FR-6 复用既有实现**（不改码）：回执标题「已受理」+ 只回显宿主 `status`；`LocalDb` 仅 `hosts`/`host_lines`/`audit`/`outbox`/`meta`，无任务状态表。
+- APK：`:app:assembleDebug` BUILD SUCCESSFUL in 26s，`app/build/outputs/apk/debug/app-debug.apk` 11556096 字节（2026-12-23T03:52Z）。
+- 未完成：候选为只读文本提示、未做可点击选择；真机未安装验证；G-1 PR 端点、G-2 专业模板、G-3 approvalId 映射仍缺。
+
+## [Unreleased]
+
 ### 增量11（dsh-api 命名空间清单全链 + 实调指引，2026-12-23）
 - **数据层**：`listDshApiNamespaces()`、`DshApiNamespace(namespace, methods)`、`parseDshApiNamespaces()`（跳空 ns、缺数组→空表）+ 2 单测。`e63bc59`
 - **VM+UI**：`dshNamespaces` 四态 + `loadDshApiNamespaces()`；调试卡「列出命名空间」按钮与列表（空表显式说明，不伪造）；回调贯穿 HomeScreen/ConnectedContent/MineTab/MainActivity。`b6d50e5`
