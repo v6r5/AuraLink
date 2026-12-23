@@ -51,10 +51,10 @@
 ### v0.5（运维可观测）
 - G-09 只读监控面板（复用 `GET /maintenance` 的 health/services，先不新增端点）——**已实现**：`HostApi.fetchMaintenance`（`parseMaintenance`）+ VM `maintenanceView` + MineTab「服务状态（只读）」卡 `MaintenanceRows`，另含 `GET /maintenance/backups` 备份列表；未新增端点。
 - G-11 日志轮转 + 关键词告警 + 单任务日志导出
-- G-25 本地审计事件（连接/写操作）；G-31 跨实例汇总面板
+- G-25 本地审计事件（连接/写操作）——**已实现**：`Route.Audit` + `AuditScreen`/`AuditList`（含筛选、空态，`HomeScreen.kt:717/2677`），事件经 `store.audit(...)` 落本地（如 `health_offline`/`health_recovered`）；G-31 跨实例汇总面板——需宿主 `GET /audit`，未做
 - G-12 沙箱自动拉起（沙箱侧守护，B；与 G-10 探活分工）
 - G-03 备份清单校验 + 恢复预览
-- G-41 免打扰时段与通知聚合
+- G-41 免打扰时段——**已实现（设置侧）**：通知设置 `DndWindow`（`HostApi.kt:382/749/1743`）+ 「免打扰」开关（`HomeScreen.kt:2076-2078`）；通知聚合未做
 - G-48 电量/温度联动抑制重任务
 
 ### v0.6（安全与治理）
