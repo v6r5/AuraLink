@@ -198,3 +198,24 @@ fun storageOk(availableBytes: Long, apkSize: Long): Boolean {
     if (availableBytes <= 0L) return false
     return availableBytes / 2 >= apkSize
 }
+
+/** 选择档位的安装计划（纯逻辑）：原生=零附加包；完整版=全部内置包（无清单则不可用）。 */
+data class ParkTierPlan(
+    val choice: ParkRootChoice,
+    val installs: List<String>,
+    val unavailableReason: String?
+) {
+    val installable: Boolean get() = unavailableReason == null
+}
+
+object ParkTiers {
+    const val NO_MANIFEST = "未配置发布清单"
+
+    /** 按用户要求：原生（立即使用）不装任何附加包；完整版装全部内置包。 */
+    fun plan(choice: ParkRootChoice, bundledPacks: List<String>): ParkTierPlan = when (choice) {
+        ParkRootChoice.USE_NOW -> ParkTierPlan(choice, emptyList(), null)
+        ParkRootChoice.FULL ->
+            if (bundledPacks.isEmpty()) ParkTierPlan(choice, emptyList(), NO_MANIFEST)
+            else ParkTierPlan(choice, bundledPacks, null)
+    }
+}

@@ -61,4 +61,19 @@ class ParkBootstrapTest {
         assertTrue(ParkRootChoice.entries.all { it.label.isNotBlank() })
         assertEquals(ParkRootChoice.USE_NOW, ParkRootChoice.entries.first())
     }
+
+    @Test
+    fun `原生不装任何附加包，完整版装全部内置包`() {
+        val native = ParkTiers.plan(ParkRootChoice.USE_NOW, listOf("a", "b"))
+        assertTrue(native.installable)
+        assertTrue(native.installs.isEmpty())
+
+        val missing = ParkTiers.plan(ParkRootChoice.FULL, emptyList())
+        assertEquals(false, missing.installable)
+        assertEquals(ParkTiers.NO_MANIFEST, missing.unavailableReason)
+
+        val full = ParkTiers.plan(ParkRootChoice.FULL, listOf("a", "b"))
+        assertTrue(full.installable)
+        assertEquals(listOf("a", "b"), full.installs)
+    }
 }
