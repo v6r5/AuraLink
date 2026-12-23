@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 增量13（末段选择改二选一：原生 / 完整版，2026-12-23）
+- `ParkRootChoice` 删除 `BASIC`（基础版），保留 `USE_NOW`（标签「原生（立即使用）」）与 `FULL`（完整版）；`byKey("basic")` 现按未知键回退默认 `USE_NOW`。
+- `HomeScreen`/`ParkScreen` 文案改「二选一互斥」，VM 注释同步；单选项由 `ParkRootChoice.entries` 驱动，删除枚举即无死 UI。
+- 验证（2026-12-23T04:0xZ）：`:app:assembleDebug` BUILD SUCCESSFUL in 20s、JVM 246/246；适配层 115/115、契约 39/39、后端 66/66。
+- 未完成：仍只存选择值，未驱动差异化安装（各档包含的包/插件清单未定义）。
+
 ### 增量12（多智能体路由：判定 + 确认框提示 + clarify 候选，2026-12-23）
 - **规格**：`docs/SPEC-multi-agent-routing-v0.1.md`——废止外部方案文档 §4/§4.1/§5.2/§6/§9.1/§13（任务总线、消息总线、记忆三层、Dart 目录），改为控制台侧路由与审核策略，绑定契约 v1 的 `/inbox` `/tasks` `/dispatch` `/approvals` `/memory` `/files/*`。
 - **判定纯逻辑**：`RequestRouter.route(RouteInput)` → `RouteDecision`（端点/能力/作用域/是否需审批/规则 id/原因/候选），规则 R1–R8，无 Android 依赖。

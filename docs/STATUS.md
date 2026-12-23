@@ -91,7 +91,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`（versionCode 14 / 0.11.1-debu
 - **契约 v1.2 正式并入**：`contract-v1/host-adapter-contract.v1.json` 1.1→1.2，只增 7 端点（`/notification-settings` GET/PUT、`/memories/{id}` PUT、`/memories/{id}/merge`、`/memories/import`、`/memory-policies` GET/PUT）+ 2 能力键（notification-settings、memory-write）；端点 57→64、能力键 27→29。`cfa09c8`
 - **通知设置全链**：适配层 provider/handler + HostApi DTO/fetch/save + VM + 「通知设置」卡。`2e3764d`
 - **记忆写全链**：PUT（编辑，`9c586cf`/`9e9ae62`）、import（`b8d6926`/`101295d`/`b3db436`）、policies GET/PUT（`7febd3c`/`101295d`/`b3db436`/`a9b8534`）、merge（`7febd3c`/`101295d`/`e0a02c6`）——适配层·数据层·VM·UI 均闭合。
-- **v1.3 壳→环境→详情分段→三选一**：`1825c66`/`c0d0d6c`；环境包**仅下载校验，未解包落位**，无内置清单时整链置灰。
+- **v1.3 壳→环境→详情分段→选择**：`1825c66`/`c0d0d6c`；**2026-12-23 起由三选一收敛为二选一（原生 / 完整版，`a048e1e`）**；环境包已解包落位（`a81fb65`/`086847a`），无内置清单时整链置灰。
 - 全量验证（2026-12-23T08:45+08）：适配层 108/108、契约 39/39、后端 66/66、JVM 212/212、assembleDebug OK。
 - 仍未完成/阻塞：环境解包落位、真机端到端、APPR-FB 审批（需审批域 resource=feedback）、SAF 文件选择器；UI 全部仅编译级验证。
 
