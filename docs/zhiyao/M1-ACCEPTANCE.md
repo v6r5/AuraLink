@@ -161,12 +161,12 @@ adb uninstall dev.auralink.debug   # 或手机 设置 → 应用 → AuraLink �
 | D1 | 见 §4 | 通过 | `pm install -r /data/local/tmp/auralink-m1.apk` 返回 `Success`；`lastUpdateTime=2026-12-23 21:36:53` | lead / 21:36 |
 | D2 | 见 §4 | 通过 | `am start` 成功；`topResumedActivity` 为该 Activity；`logcat -b crash` 无 auralink 记录 | lead / 21:37 |
 | D3 | 见 §4 | 通过 | `dumpsys package`：`versionCode=14`、`versionName=0.11.1-debug` | lead / 21:37 |
-| D4 | 见 §4 | 未验证 | — | — |
+| D4 | 见 §4 | 通过 | 左侧栏「扩展」区出现「知遥」项（bounds `[152,1976][1086,2056]`），点击进入 `/ext/zhiyao` | lead / 22:12 |
 | D5 | 见 §4 | 通过（用户目视） | 用户确认「我的」页有「知遥」卡片；未取截图（截屏通道超时） | user / 21:41 |
 | D6 | 见 §4 | 未验证 | — | — |
 | D7 | 见 §4 | 未验证 | — | — |
 | D8 | 见 §4 | 未验证 | — | — |
-| D9 | 见 §4 | 未验证 | — | — |
+| D9 | 见 §4 | 通过 | 知遥页标题「独立 AI 伴侣 · M1 本地模式（未接模型）」，并有说明「本地陪伴回复，不调用模型；需要模型回答时会明确说明」 | lead / 22:12 |
 | D10 | 见 §4 | 未验证 | — | — |
 | D11 | 见 §4 | 未验证 | — | — |
 | D12 | 见 §4 | 未验证 | — | — |
@@ -193,3 +193,16 @@ adb uninstall dev.auralink.debug   # 或手机 设置 → 应用 → AuraLink �
 - 构建级 4 项已实测通过，产物 SHA-256 已固定，可复现。
 - 真机 26 项全部未执行：容器内无 adb，本机无可用设备通道；本轮不虚构真机结果。
 - 缺口登记：`docs/zhiyao/GAP-BACKLOG.md` Z-01（模型）、Z-02（真机验收）、Z-03（后续模块）、Z-04（PR 流程）。
+
+## 7. 2026-12-23 真机联调记录（连接链路）
+
+- 适配层实测（同一台手机，宿主在容器内）：`/host-adapter/v1/meta` 带 `Authorization: Bearer <token>` + `X-Contract-Version: 1.0` 返回 200；无 token 401；缺版本头 400 `VALIDATION_FAILED`；`/inbox` 503 `NO_PROVIDER`（如实降级）。
+- 身份校验：App 拒绝 hostId 不符的线路，界面原文 `主机身份不符（期望 host-fake，实际 dsh-local），已拒绝该线路`。把适配层 `hostId` 配成 `host-fake` 后连通。
+- 无效地址的真实原因：token 字段混入中文导致 `主机地址无效：Unexpected char 0x5730 at 7 in Authorization value（BAD_URL）`（`0x5730` = 「地」）。地址本身无误；换纯 ASCII token 即通。
+- 连通后壳层显示 `DSH 本机宿主 · 本机`；能力缺失按 `NO_PROVIDER` / `UNSUPPORTED` 明列，未用空数据冒充。
+
+环境限制（不属产品缺陷，但影响本清单可自动化程度）：
+
+- 设备侧输入通道只支持 ASCII（`input` 直接命令），中文消息无法注入 → D8 的「你好」与 D12 的「记住……」中文用例未验；需 IME 或手工点击。
+- 宿主 Tdsh 的悬浮语音气泡会覆盖 App 底部按钮，自动化点击会误触录音浮层（实测触发过 `已录 9.9s`），跑自动化前先确认浮层已收起。
+- App 提示 `token 安全存储不可用：token 仅保存在内存中，重启 App 后需要重新输入`，属独立缺口，登记为 Z-06。
