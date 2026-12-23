@@ -49,13 +49,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.auralink.data.ApprovalPage
+import dev.auralink.data.TaskPage
+import dev.auralink.ui.LoadState
 import dev.auralink.zhiyao.ZhiyaoCompanion
 import dev.auralink.zhiyao.ZhiyaoConversationService
 import dev.auralink.zhiyao.ZhiyaoMemory
 import dev.auralink.zhiyao.ZhiyaoMemoryCategory
 import dev.auralink.zhiyao.ZhiyaoMemoryStatus
 import dev.auralink.zhiyao.ZhiyaoMessage
+import dev.auralink.zhiyao.ZhiyaoRelationEvent
+import dev.auralink.zhiyao.ZhiyaoRelationState
 import dev.auralink.zhiyao.ZhiyaoStore
+import dev.auralink.zhiyao.ZhiyaoTodayApproval
+import dev.auralink.zhiyao.ZhiyaoTodayBrief
+import dev.auralink.zhiyao.ZhiyaoTodayBriefComposer
+import dev.auralink.zhiyao.ZhiyaoTodaySection
+import dev.auralink.zhiyao.ZhiyaoTodayTask
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -66,7 +80,10 @@ import kotlinx.coroutines.launch
  * 不伪造模型能力：标题明确标注本地模式；模型流式对话列为后续项。
  */
 @Composable
-fun ZhiyaoScreen() {
+fun ZhiyaoScreen(
+    tasks: LoadState<TaskPage> = LoadState.Idle,
+    approvals: LoadState<ApprovalPage> = LoadState.Idle
+) {
     val context = LocalContext.current
     val repository = remember { ZhiyaoStore(context) }
     val service = remember(repository) { ZhiyaoConversationService(repository) }
@@ -75,6 +92,8 @@ fun ZhiyaoScreen() {
     var tab by remember { mutableStateOf(0) }
     var messages by remember { mutableStateOf<List<ZhiyaoMessage>>(emptyList()) }
     var memories by remember { mutableStateOf<List<ZhiyaoMemory>>(emptyList()) }
+    var relation by remember { mutableStateOf<ZhiyaoRelationState?>(null) }
+    var relationEvents by remember { mutableStateOf<List<ZhiyaoRelationEvent>>(emptyList()) }
     var input by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<ZhiyaoMemoryStatus?>(null) }
@@ -86,6 +105,8 @@ fun ZhiyaoScreen() {
     suspend fun reload() {
         messages = repository.messages()
         memories = repository.memories()
+        relation = repository.relation()
+        relationEvents = repository.relationEvents()
     }
 
     LaunchedEffect(Unit) { reload() }
@@ -97,6 +118,17 @@ fun ZhiyaoScreen() {
         memory.status != ZhiyaoMemoryStatus.DELETED &&
             (filter == null || memory.status == filter) &&
             (query.isBlank() || memory.content.contains(query, ignoreCase = true))
+    }
+
+    val todayBrief = relation?.let { current ->
+        ZhiyaoTodayBriefComposer.compose(
+            hourOfDay = LocalTime.now().hour,
+            memories = memories,
+            relation = current,
+            events = relationEvents,
+            tasks = todayTasksSection(tasks),
+            approvals = todayApprovalsSection(approvals)
+        )
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -118,6 +150,7 @@ fun ZhiyaoScreen() {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("对话") })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("记忆") })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("识海") })
+            Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("今日") })
         }
 
         when (tab) {
@@ -167,6 +200,8 @@ fun ZhiyaoScreen() {
             )
 
             2 -> SeaTab(memories = visible, query = query, onQuery = { query = it })
+
+            3 -> TodayTab(brief = todayBrief, onOpenMemory = { tab = 1 })
         }
     }
 
@@ -481,3 +516,135 @@ private fun EditMemoryDialog(memory: ZhiyaoMemory, onDismiss: () -> Unit, onSave
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
 }
+
+@Composable
+private fun TodayTab(brief: ZhiyaoTodayBrief?, onOpenMemory: () -> Unit) {
+    if (brief == null) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("正在汇总今日信息……", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Column {
+                Text(brief.greeting, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "关系第 ${brief.relation.version} 版 · 最近关系事件 ${brief.relationEvents.size} 条",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        item {
+            TodaySectionCard(
+                title = "新记忆候选",
+                items = brief.candidates.map { "${it.category.label} · ${it.content}" },
+                unavailableReason = null,
+                emptyText = "没有候选记忆",
+                action = { TextButton(onClick = onOpenMemory) { Text("去记忆页确认") } }
+            )
+        }
+        item {
+            TodaySectionCard(
+                title = "今日任务",
+                items = brief.tasks.items.map { "${it.title}（${it.status}）" },
+                unavailableReason = brief.tasks.unavailableReason,
+                emptyText = "没有进行中的任务"
+            )
+        }
+        item {
+            TodaySectionCard(
+                title = "待审批",
+                items = brief.approvals.items.map { "${it.title}（${it.status}）" },
+                unavailableReason = brief.approvals.unavailableReason,
+                emptyText = "没有待审批"
+            )
+        }
+        item {
+            TodaySectionCard(
+                title = "最近关系事件",
+                items = brief.relationEvents.map { "${it.type.label} · ${it.title} · ${formatOccurredAt(it.occurredAt)}" },
+                unavailableReason = null,
+                emptyText = "还没有关系事件"
+            )
+        }
+    }
+}
+
+@Composable
+private fun TodaySectionCard(
+    title: String,
+    items: List<String>,
+    unavailableReason: String?,
+    emptyText: String,
+    action: (@Composable () -> Unit)? = null
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.weight(1f))
+                action?.invoke()
+            }
+            when {
+                unavailableReason != null -> Text(
+                    "不可用：$unavailableReason",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                items.isEmpty() -> Text(
+                    emptyText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                else -> items.forEach { line ->
+                    Text(line, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+private fun todayTasksSection(state: LoadState<TaskPage>): ZhiyaoTodaySection<ZhiyaoTodayTask> = when (state) {
+    is LoadState.Ready -> if (state.value.availability.status == "ready") {
+        ZhiyaoTodaySection(
+            items = state.value.items.map {
+                ZhiyaoTodayTask(id = it.id, title = it.title, status = it.status, updatedAt = it.updatedAt)
+            }
+        )
+    } else {
+        ZhiyaoTodaySection(
+            unavailableReason = unavailableLabel("任务", state.value.availability.status, state.value.availability.reasons)
+        )
+    }
+    is LoadState.Failed -> ZhiyaoTodaySection(unavailableReason = state.message)
+    LoadState.Idle, LoadState.Loading -> ZhiyaoTodaySection(unavailableReason = "宿主未连接或任务尚未加载")
+}
+
+private fun todayApprovalsSection(state: LoadState<ApprovalPage>): ZhiyaoTodaySection<ZhiyaoTodayApproval> = when (state) {
+    is LoadState.Ready -> if (state.value.availability.status == "ready") {
+        ZhiyaoTodaySection(
+            items = state.value.items.map {
+                ZhiyaoTodayApproval(id = it.id, title = it.title, status = it.status, requestedBy = it.requestedBy)
+            }
+        )
+    } else {
+        ZhiyaoTodaySection(
+            unavailableReason = unavailableLabel("审批", state.value.availability.status, state.value.availability.reasons)
+        )
+    }
+    is LoadState.Failed -> ZhiyaoTodaySection(unavailableReason = state.message)
+    LoadState.Idle, LoadState.Loading -> ZhiyaoTodaySection(unavailableReason = "宿主未连接或审批尚未加载")
+}
+
+private fun unavailableLabel(name: String, status: String, reasons: List<String>): String =
+    if (reasons.isEmpty()) "${name}状态：$status" else "${name}状态：$status（${reasons.joinToString("；")}）"
+
+private fun formatOccurredAt(epochMillis: Long): String =
+    Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))

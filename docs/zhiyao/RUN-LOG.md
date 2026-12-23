@@ -41,3 +41,12 @@ text="展开能力明细"
 - 门禁：`:app:testDebugUnitTest` 260 项（新增 `ZhiyaoRelationTest` 6 项），failures 0、errors 0；`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,559,099 B。
 - 未做：时间线 UI 与入口（下一分支）；自动生成关系事件需另立 SPEC。
 - 未验证：SQLite 迁移无 JVM/Robolectric 覆盖，仅编译级；真机 v1→v2 升级后旧数据保留——构建通过，待真机验证。
+
+## 2026-12-24 M1.8 今日同行
+
+- 分支 `feature/zhiyao-m1.8-today`：知遥页签新增「今日」，聚合问候、关系状态版本、新记忆候选、今日任务、待审批、最近关系事件。
+- 新增 `ZhiyaoToday.kt`：纯函数 `ZhiyaoTodayBriefComposer.compose`，不落库、不调模型；宿主任务/审批不可用时原样透传原因，不以空列表冒充。
+- 宿主数据来自既有 `UiState.tasks` / `UiState.approvals`，经 `HomeScreen` 传入，未新增网络调用与契约端点。
+- 门禁：`:app:testDebugUnitTest` 267 项（新增 `ZhiyaoTodayTest` 7 项），failures 0、errors 0；`:app:assembleDebug` BUILD SUCCESSFUL，APK 11,559,084 B。
+- 缺口：`Z-08` 今日任务无截止字段（见 GAP-BACKLOG）。
+- 未验证：真机页面渲染与交互未验（无 adb 通道）——构建通过，待真机验证。
