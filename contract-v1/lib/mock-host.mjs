@@ -284,7 +284,30 @@ export async function startMockHost({ port = 0, approvals = null, memory = null,
       }
 
       // ---- 收件箱 / 任务 / 审批 ----
-      if(method === 'GET' && path === '/inbox') return send(res, 200, inboxPartial);
+      // 收件箱：注入了审批 provider 时，「待审批」分类必须有真实条目（否则 /inbox 与 /approvals 自相矛盾）。
+      if(method === 'GET' && path === '/inbox'){
+        if(!approvals) return send(res, 200, inboxPartial);
+        const list = (await approvals.list() || []).map(normalizeApproval).filter(Boolean);
+        const payload = JSON.parse(JSON.stringify(inboxPartial));
+        const approvalCategory = payload.data.categories.find((c) => c.key === 'approval');
+        if(approvalCategory){
+          approvalCategory.availability = { status: 'ready', reasons: [], source: 'approvals', checkedAt: new Date().toISOString() };
+          approvalCategory.items = list.map((a) => ({ id: a.id, title: a.title || a.id }));
+        }
+        payload.data.items = (payload.data.items || []).concat(
+          list.map((a) => ({
+            id: 'approval:' + a.id,
+            category: 'approval',
+            title: a.title || a.id,
+            source: a.requestedBy || 'agent',
+            at: a.createdAt || new Date().toISOString(),
+            taskId: a.taskId,
+            actionHints: ['open-approval']
+          }))
+        );
+        if(payload.availability) payload.availability = { ...payload.availability, status: 'ready', reasons: [] };
+        return send(res, 200, payload);
+      }
       if(method === 'GET' && path === '/tasks') return send(res, 200, tasksLiveEmpty);
       if(method === 'GET' && path.startsWith('/tasks/')){
         if(path === '/tasks/t_missing') return send(res, 404, notFoundError);

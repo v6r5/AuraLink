@@ -472,6 +472,15 @@ test('假宿主：默认无审批 provider 保持 503，注入后才启用队列
     assert.equal(list.data.items[0].title, '发布到生产');
     assert.equal(validateEnvelope(spec, 'approvals', list).ok, true);
 
+    // 注入 approvals 后，收件箱的「待审批」分类不能仍报 NO_PROVIDER（否则两处自相矛盾）
+    const inbox = await (await call('GET', '/inbox')).json();
+    const approvalCategory = inbox.data.categories.find((c) => c.key === 'approval');
+    assert.equal(approvalCategory.availability.status, 'ready');
+    assert.equal(approvalCategory.items.length, 1);
+    assert.equal(approvalCategory.items[0].id, 'ap-1');
+    assert.ok(inbox.data.items.some((i) => i.category === 'approval' && i.id === 'approval:ap-1'));
+    assert.equal(validateEnvelope(spec, 'inbox', inbox).ok, true);
+
     const missingKey = await call('POST', '/approvals/ap-1/decision', { token: host2.writeToken, body: { decision: 'approve', expectedVersion: 1 } });
     assert.equal(missingKey.status, 400);
 
