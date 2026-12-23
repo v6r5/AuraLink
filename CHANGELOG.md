@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 增量7（记忆合并 UI 收口 · 契约 v1.2 七端点全链闭合，2026-12-23）
+- **v1.2 记忆合并 UI**：`MemoryRouteView` 条目复选 +「合并选中」（≥2 生效，先选者为保留目标）；VM `mergeMemory(targetId, version, absorbIds)`（门禁 memory-write、幂等键、成功后重读）；`onMergeMemories` 贯穿 HomeScreen→ConnectedContent→ExtensionRouteView→MemoryRouteView，MainActivity 接入。`e0a02c6`
+- **v1.2 记忆策略写 UI**：`saveMemoryPolicies(key=value 逐行)` + `memoryPolicySaveMessage`；记忆页策略编辑框 + 保存按钮。`a9b8534`
+- 至此契约 v1.2 七端点（notification-settings GET/PUT、memories PUT/import/merge、memory-policies GET/PUT）适配层·数据层·VM·UI 全链闭合。
+- 验证（2026-12-23T08:45+08）：适配层 108/108、契约 39/39、后端 66/66、JVM 212/212（36 XML 汇总）、`:app:assembleDebug` BUILD SUCCESSFUL
+- 未做：v1.3 环境包仅下载校验未解包落位；无内置清单时整链置灰；真机端到端未验；APPR-FB 审批、SAF 选择器阻塞
+
+## [Unreleased]
+
 ### 增量6（记忆写全链补齐 + 记忆编辑/导入/策略 UI，2026-12-23）
 - **v1.2 记忆编辑 UI**：`MemoryRouteView` 条目「编辑」→ OutlinedTextField 预填 + 保存/取消；`onUpdateMemory` 自 HomeScreen→ConnectedContent→ExtensionRouteView→MemoryRouteView 透传。`9e9ae62`
 - **v1.2 记忆合并/策略适配层**：`POST /memories/{id}/merge`、`GET|PUT /memory-policies`（幂等键 + expectedVersion + 409/404/502）+ 5 测。`7febd3c`
