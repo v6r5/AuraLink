@@ -62,7 +62,24 @@ export function apply(ctx, config = {}) {
     const notificationsProvider = readInjected('notificationsProvider') || config.notificationsProvider;
     const notificationSettingsProvider = readInjected('notificationSettingsProvider') || config.notificationSettingsProvider;
     const memoryWriteProvider = readInjected('memoryWriteProvider') || config.memoryWriteProvider;
-    const dshApiProvider = readInjected('dshApiProvider') || config.dshApiProvider;
+    // v1.4：缺注入时用插件自身的 ctx.remote 内建转发（进程内，无需 token）
+    const builtinDshApi = (() => {
+        const remote = ctx && ctx.remote;
+        if (!remote || typeof remote !== 'object') return undefined;
+        return {
+            call: async (namespace, method, args) => {
+                const ns = remote[namespace];
+                const fn = ns && ns[method];
+                if (typeof fn !== 'function') {
+                    const error = new Error('dsh-api method not found: ' + namespace + '/' + method);
+                    error.code = 'gateway/not-found';
+                    throw error;
+                }
+                return await fn.call(ns, args === undefined ? {} : args);
+            },
+        };
+    })();
+    const dshApiProvider = readInjected('dshApiProvider') || config.dshApiProvider || builtinDshApi;
     const memoryImportProvider = readInjected('memoryImportProvider') || config.memoryImportProvider;
     const memoryMergeProvider = readInjected('memoryMergeProvider') || config.memoryMergeProvider;
     const memoryPoliciesProvider = readInjected('memoryPoliciesProvider') || config.memoryPoliciesProvider;
