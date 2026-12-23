@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 增量9（dsh-api 纵切收口：adapter 内建转发/清单 + 数据层 + VM + 调试卡，2026-12-23）
+- **adapter 内建转发**：插件内取 `ctx.remote[ns][method](args)`，无需 token；方法缺失 `gateway/not-found`。`27b3d1c`
+- **adapter 命名空间清单**：`GET /dsh-api/namespaces` 反射 `ctx.remote` 键与函数名；缺 provider/反射 → 503；3 测。`16dd6d0`
+- **数据层**：`callDshApi`/`parseDshApiResult` + 单测。`e39c5a4`
+- **VM**：`dshApiResult` 四态 + `callDshApi(ns, method, argsJson)`（空参/非法 JSON/503 原因均显式失败）。`50a6d26`
+- **UI**：「DSH API（调试）」卡（ns/method/args + 调用 + 四态；无 provider 如实显示原因，不装可用）。`f5e67a1`
+- 验证：适配层 115/115、契约 39/39、后端 66/66、JVM 219/219、`:app:assembleDebug` BUILD SUCCESSFUL（2026-12-23T09:45+08 前各轮实测）
+- 未完成：真实调用取证（需宿主加载插件或用户给 token）；三选一差异化安装（待包清单）；解包后启动规则；APPR-FB 提案；SAF；真机端到端
+
+## [Unreleased]
+
 ### 增量8（v1.3 环境落位 + dsh-api 契约冻结与转发骨架，2026-12-23）
 - **v1.3 环境解包落位**：新增 `EnvironmentUnpack`（拒绝空名/绝对/盘符/反斜杠/`..`，2 GiB 上限，失败整体清理）+ 5 单测；VM `startParkEnvironment` 下载后解包到 `cacheDir/park/env`，**解包成功才算 envReady**。`a81fb65` `086847a`
 - **dsh-api 契约冻结**：`docs/SPEC-dsh-api-v1.md`（Typert Gateway 协议：`POST /api/<ns>/<method>`、`{args}`、`/api` 统一信任检查 + `remoteAccess.decide`、错误码 `gateway/*`、`session/*`；dsh 版本 0.3.0-rc.4；实测无 token 全 401、lib 内仅 `/api/remote.mux` 字面量）。`b95e1ce`
