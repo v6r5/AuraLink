@@ -717,6 +717,16 @@ class HostApi(
     fun fetchNotifications(): ApiResult<List<NotificationItem>> =
         get("$baseUrl$ADAPTER_PREFIX/notifications") { data, _ -> parseNotifications(data) }
 
+    /** v1.4 dsh-api 转发（非契约路由；宿主未注入 provider 时 503 NO_PROVIDER）。返回 data.result 的 JSON 文本。 */
+    fun callDshApi(namespace: String, method: String, args: JSONObject = JSONObject()): ApiResult<String?> {
+        val body = JSONObject().put("namespace", namespace).put("method", method).put("args", args)
+        return post(
+            url = "$baseUrl$ADAPTER_PREFIX/dsh-api/call",
+            body = body,
+            idempotencyKey = "dshapi-" + UUID.randomUUID().toString()
+        ) { data, _ -> parseDshApiResult(data) }
+    }
+
     /** v1.2 通知设置读（能力 notification-settings）。 */
     fun fetchNotificationSettings(): ApiResult<NotificationSettings> =
         get("$baseUrl$ADAPTER_PREFIX/notification-settings") { data, _ -> parseNotificationSettings(data) }
@@ -1684,6 +1694,12 @@ internal fun parseLibraryItems(data: JSONObject): List<LibraryItem> {
             size = if (obj.has("size") && !obj.isNull("size")) obj.optLong("size") else null
         )
     }
+}
+
+internal fun parseDshApiResult(data: JSONObject): String? {
+    val v = data.opt("result") ?: return null
+    if (v == JSONObject.NULL) return null
+    return v.toString()
 }
 
 internal fun parseNotificationSettings(data: JSONObject): NotificationSettings {
