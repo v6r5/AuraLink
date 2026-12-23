@@ -2445,6 +2445,19 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, envelope({ result: out === undefined ? null : out }, availability('ready', [], 'dshApiProvider')));
     };
 
+    /** v1.4 dsh-api 命名空间清单：GET /dsh-api/namespaces（插件内反射 ctx.remote，只读）。 */
+    const handleDshApiNamespaces = async (req, res, scope) => {
+        if (rejectScope(res, scope)) return;
+        if (!dshApiProvider || typeof dshApiProvider.namespaces !== 'function') {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主未提供 dsh-api 命名空间反射', { reason: 'NO_PROVIDER' });
+        }
+        let list;
+        try { list = await dshApiProvider.namespaces(); }
+        catch (error) { return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', 'dsh-api 命名空间反射失败', { reason: (error && error.code) || 'UPSTREAM_ERROR' }); }
+        if (!Array.isArray(list)) return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', '命名空间反射返回非法数据');
+        return send(res, 200, envelope({ namespaces: list }, availability('ready', [], 'dshApiProvider')));
+    };
+
     return async function adapterHandler(req, res) {
         const rawTrace = req.headers['x-trace-id'];
         const traceId =
@@ -2604,6 +2617,11 @@ export function createAdapterHandler(options = {}) {
                     return sendError(res, 400, 'VALIDATION_FAILED', 'approvalId 编码非法');
                 }
                 return handleApprovalDecision(req, res, scope, approvalId);
+            }
+
+            // 4b-dsh-ns) dsh-api 命名空间清单（v1.4）
+            if (method === 'GET' && path === '/dsh-api/namespaces') {
+                return handleDshApiNamespaces(req, res, scope);
             }
 
             // 4b-dsh) dsh-api 转发（v1.4，非契约路由）

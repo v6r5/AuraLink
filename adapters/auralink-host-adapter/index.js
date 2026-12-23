@@ -77,6 +77,11 @@ export function apply(ctx, config = {}) {
                 }
                 return await fn.call(ns, args === undefined ? {} : args);
             },
+            namespaces: () => Object.keys(remote).map((key) => {
+                const ns2 = remote[key];
+                const methods = ns2 && typeof ns2 === 'object' ? Object.keys(ns2).filter((k) => typeof ns2[k] === 'function') : [];
+                return { namespace: key, methods };
+            }),
         };
     })();
     const dshApiProvider = readInjected('dshApiProvider') || config.dshApiProvider || builtinDshApi;
