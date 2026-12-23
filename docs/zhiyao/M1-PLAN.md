@@ -46,3 +46,6 @@ tools/build-android-local.sh :app:assembleDebug
 - 变更面：12 个文件（3 改 9 增），未触 `contract-v1/`、`build.gradle.kts`、版本号与底部导航。
 - 未做：真机安装验证；真实模型调用与流式输出；M1.7–M1.13 模块。缺口登记见 [GAP-BACKLOG.md](GAP-BACKLOG.md)。
 - 历史分支 `feature/zhiyao-m1-data`、`-ui`、`-register`、`feature/zhiyao-m1` 保留未删，仅作历史。
+- 2026-12-24 增补：M1.7 `b7b7dfc`（关系数据层）、M1.8 `a8ca3a7`（今日同行）已合入 `main`；M1.9 `dd1d96b`（任务星图）在 `feature/zhiyao-m1.9-starmap`，门禁 `:app:testDebugUnitTest` 274 项 0 失败、`:app:assembleDebug` 成功，待授权后合入。
+- 2026-12-24 增补：`docs/zhiyao/TASK-BOARD.md` 只在 `docs/zhiyao-rules-v2`，主线无看板（GAP Z-09）；需求台账与任务树在仓库外（GAP Z-10）。
+
