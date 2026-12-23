@@ -1,6 +1,7 @@
 package dev.auralink.data
 
 import android.content.Context
+import android.util.Log
 import java.util.UUID
 
 /**
@@ -217,11 +218,15 @@ class HostStore(context: Context) {
     private fun sealForStorage(hostId: String, token: String): String {
         if (token.isBlank()) return ""
         if (vault.available) {
-            val sealed = runCatching { vault.seal(token) }.getOrNull()
+            val attempt = runCatching { vault.seal(token) }
+            val sealed = attempt.getOrNull()
             if (sealed != null) {
                 memoryTokens.remove(hostId)
                 return sealed
             }
+            // 加密失败也要留证据：否则只剩「安全存储不可用」而无法定位（Z-06）。
+            val e = attempt.exceptionOrNull()
+            Log.w(TAG, "vault.seal 失败：" + (e?.javaClass?.simpleName ?: "unknown") + ": " + (e?.message ?: ""))
         }
         tokenStorageDegraded = true
         memoryTokens[hostId] = token
@@ -232,8 +237,11 @@ class HostStore(context: Context) {
     private fun openStored(hostId: String, stored: String): String {
         if (stored.isBlank()) return memoryTokens[hostId].orEmpty()
         if (TokenCipher.isSealed(stored)) {
-            val opened = runCatching { vault.open(stored) }.getOrNull()
+            val attempt = runCatching { vault.open(stored) }
+            val opened = attempt.getOrNull()
             if (opened != null) return opened
+            val e = attempt.exceptionOrNull()
+            Log.w(TAG, "vault.open 失败：" + (e?.javaClass?.simpleName ?: "unknown") + ": " + (e?.message ?: ""))
             tokenStorageDegraded = true
             return ""
         }
@@ -289,6 +297,7 @@ class HostStore(context: Context) {
     }
 
     private companion object {
+        const val TAG = "HostStore"
         const val LEGACY_PREFS = "host_connection"
         const val KEY_URL = "url"
         const val KEY_TOKEN = "token"
