@@ -1642,6 +1642,24 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** v1.2 记忆合并（写）：保留 targetId，吸收 absorbIds；幂等键 + expectedVersion。 */
+    fun mergeMemory(targetId: String, targetVersion: Int, absorbIds: List<String>) {
+        if (absorbIds.isEmpty()) { _state.update { it.copy(memorySaveMessage = "请选择至少两条记忆") }; return }
+        val connection = (_state.value.connection as? Connection.Connected) ?: return
+        val gate = capabilityFailure(connection, "memory-write", "记忆写入")
+        if (gate != null) { _state.update { it.copy(memorySaveMessage = gate) }; return }
+        val idemKey = newIdempotencyKey("memmerge")
+        _state.update { it.copy(memorySaveMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { HostApi(connection.hostUrl, currentToken).mergeMemory(targetId, absorbIds, targetVersion, idemKey) }
+            if ((_state.value.connection as? Connection.Connected)?.hostUrl != connection.hostUrl) return@launch
+            when (result) {
+                is ApiResult.Success -> { _state.update { it.copy(memorySaveMessage = "已合并，吸收 " + result.value.absorbed.size + " 条") }; loadMemory() }
+                is ApiResult.Failure -> _state.update { it.copy(memorySaveMessage = result.displayMessage()) }
+            }
+        }
+    }
+
     /** 人格只读投影（GET /persona）；宠物名称/设定只来自宿主。 */
     fun loadPersona() {
         val snapshot = _state.value

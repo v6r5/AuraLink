@@ -215,6 +215,7 @@ fun HomeScreen(
     onImportMemories: (String) -> Unit = {},
     onLoadMemoryPolicies: () -> Unit = {},
     onSaveMemoryPolicies: (String) -> Unit = {},
+    onMergeMemories: (String, Int, List<String>) -> Unit = { _, _, _ -> },
     notifSettingsView: LoadState<NotificationSettings> = LoadState.Idle,
     notifSaveMessage: String? = null,
     onLoadNotifSettings: () -> Unit = {},
@@ -391,7 +392,8 @@ fun HomeScreen(
                 onUpdateMemory = onUpdateMemory,
                 onImportMemories = onImportMemories,
                 onLoadMemoryPolicies = onLoadMemoryPolicies,
-                onSaveMemoryPolicies = onSaveMemoryPolicies
+                onSaveMemoryPolicies = onSaveMemoryPolicies,
+                onMergeMemories = onMergeMemories
             )
 
             Connection.Idle -> CenteredStatus("未连接")
@@ -482,6 +484,7 @@ private fun ConnectedContent(
     onImportMemories: (String) -> Unit,
     onLoadMemoryPolicies: () -> Unit,
     onSaveMemoryPolicies: (String) -> Unit,
+    onMergeMemories: (String, Int, List<String>) -> Unit,
     notifSettingsView: LoadState<NotificationSettings>,
     notifSaveMessage: String?,
     onLoadNotifSettings: () -> Unit,
@@ -856,7 +859,8 @@ private fun ExtensionRouteView(
     onUpdateMemory: (MemoryItem, String) -> Unit = { _, _ -> },
     onImportMemories: (String) -> Unit = {},
     onLoadMemoryPolicies: () -> Unit = {},
-    onSaveMemoryPolicies: (String) -> Unit = {}
+    onSaveMemoryPolicies: (String) -> Unit = {},
+    onMergeMemories: (String, Int, List<String>) -> Unit = { _, _, _ -> }
 ) {
     when (val resolution = registry.resolve(route, capabilityStatusMap(connection))) {
         is RouteResolution.Extension -> when (resolution.module.id) {
@@ -880,7 +884,8 @@ private fun ExtensionRouteView(
                 policiesView = state.memoryPoliciesView,
                 onLoadPolicies = onLoadMemoryPolicies,
                 onSavePolicies = onSaveMemoryPolicies,
-                policySaveMessage = state.memoryPolicySaveMessage
+                policySaveMessage = state.memoryPolicySaveMessage,
+                onMergeMemories = onMergeMemories
             )
 
             else -> Column(

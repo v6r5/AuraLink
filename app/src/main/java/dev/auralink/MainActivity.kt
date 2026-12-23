@@ -161,6 +161,7 @@ class MainActivity : ComponentActivity() {
                             onImportMemories = viewModel::importMemories,
                             onLoadMemoryPolicies = viewModel::loadMemoryPolicies,
                             onSaveMemoryPolicies = viewModel::saveMemoryPolicies,
+                            onMergeMemories = { targetId, ver, absorb -> viewModel.mergeMemory(targetId, ver, absorb) },
                             onLoadNotifSettings = viewModel::loadNotificationSettings,
                             onSaveNotifSettings = viewModel::saveNotificationSettings
                             )

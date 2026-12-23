@@ -405,12 +405,14 @@ internal fun MemoryRouteView(
     policiesView: LoadState<MemoryPolicies> = LoadState.Idle,
     onLoadPolicies: () -> Unit = {},
     onSavePolicies: (String) -> Unit = {},
-    policySaveMessage: String? = null
+    policySaveMessage: String? = null,
+    onMergeMemories: (String, Int, List<String>) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     var kindFilter by remember { mutableStateOf<String?>(null) }
     var exportText by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<MemoryItem?>(null) }
+    var mergeSel by remember { mutableStateOf<Set<String>>(emptySet()) }
     var editText by remember { mutableStateOf("") }
 
     Column(
@@ -517,8 +519,23 @@ internal fun MemoryRouteView(
                         if (saveMessage != null) {
                             Text(saveMessage, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("已选 " + mergeSel.size + " 条", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                val chosen = visible.filter { it.id in mergeSel }
+                                if (chosen.size >= 2) {
+                                    val target = chosen.first()
+                                    onMergeMemories(target.id, target.version ?: 0, chosen.drop(1).map { it.id })
+                                    mergeSel = emptySet()
+                                }
+                            }, enabled = mergeSel.size >= 2) { Text("合并选中") }
+                        }
                         visible.forEach { item ->
                             Column(Modifier.padding(top = 8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.material3.Checkbox(checked = item.id in mergeSel, onCheckedChange = { on -> mergeSel = if (on) mergeSel + item.id else mergeSel - item.id })
+                                    Text(if (item.version != null) "v" + item.version else "—", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 if (editing?.id == item.id) {
                                     androidx.compose.material3.OutlinedTextField(
                                         value = editText,
