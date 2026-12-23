@@ -45,3 +45,10 @@
 - 适配层 **115/115**、契约 **39/39**、后端 **66/66**、JVM **247/247**（41 个测试类）、`:app:testDebugUnitTest :app:assembleDebug` **BUILD SUCCESSFUL in 14s**。
 - 覆盖并发工作流已提交的路由功能（`e3c33b8`）与末段二选一改造（`a048e1e`，回归用例 `d3a3e76`）。
 - 扫描 `app/src/main/res` 与主源码：`基础版`、`三选一` 无残留（仅测试注释记录历史变更）。
+
+## 7. 契约门禁异常记录（2026-12-23T04:3xZ，如实记账）
+- 现状：`node --test contract-v1/tests/*.test.mjs` → **36/39 通过，3 失败**。
+- 失败项：①新增 `pull-requests` 端点缺 `degradation` 数组；②`CONTRACT_COPY_DRIFT`：`contract-v1/` 与 `adapters/auralink-host-adapter/contract/` 副本不一致；③清单校验 CLI 退出码非 0（由①汇总）。
+- 归因：工作树存在**未提交的外来契约改动**（version 1.2→1.3、新增 `pull-requests` 能力与端点、`contract.test.mjs` 有改动），非本会话产出；本会话未修改、未提交、未回退该文件。
+- 影响：契约门禁当前为**红**，在修复前任何「四关全绿」的结论均不成立。
+- 解除条件：补齐端点 degradation + 同步副本（需对 minor 1.2→1.3 的批准），或回退该外来改动。
