@@ -1,0 +1,26 @@
+# 知遥运行日志（取证与结论）
+
+> 只在真机取证时追加；一行一条事实，长输出截断保留关键行，副本数据不入库。
+
+## 2026-12-23 23:35 Z-06 根因
+
+```
+12-23 23:35:18.325 27134 27501 W HostStore: vault.seal 失败：InvalidAlgorithmParameterException: Caller-provided IV not permitted
+```
+
+结论：`TokenVault` 生成的 AndroidKeyStore 密钥满足 `randomizedEncryptionRequired`（默认 true），
+而 `TokenCipher.encrypt` 用 `GCMParameterSpec` 自带 IV，Keystore 直接拒绝 → 加密失败 →
+`HostStore.sealForStorage` 降级为内存态、库里 `hosts.token` 落空串。
+
+修复（`fix/token-iv`）：加密不再传 IV，改由 `cipher.init(ENCRYPT_MODE, key)` 生成 12B 随机 IV，
+读取 `cipher.iv` 后与密文一起保存；解密仍用保存的 IV。格式 `enc:v1:<IV||ct>` 不变。
+
+同轮 UI 取证（真机 dump）：
+
+```
+text="• token 安全存储不可用：token 仅保存在内存中，重启 App 后需要重新输入"
+text="• 不可用能力：收件箱、DAG 读取、校验与提交、审批队列与决定 等 31 项"
+text="展开能力明细"
+```
+
+判定：折叠横幅已生效（31 项压成一行 + 展开按钮）；气泡语义未取到，因当时停在主机详情页而非知遥对话页。

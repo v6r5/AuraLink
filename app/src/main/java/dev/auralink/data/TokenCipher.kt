@@ -1,6 +1,5 @@
 package dev.auralink.data
 
-import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -21,10 +20,12 @@ object TokenCipher {
     fun isSealed(value: String): Boolean = value.startsWith(PREFIX)
 
     fun encrypt(plaintext: String, key: SecretKey): String {
-        val iv = ByteArray(IV_BYTES)
-        SecureRandom().nextBytes(iv)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        // 不传 IV：AndroidKeyStore 的密钥默认 randomizedEncryptionRequired=true，
+        // 调用方自带 IV 会抛 InvalidAlgorithmParameterException（Z-06 根因）。
+        // 由底层生成 12B 随机 IV，再随密文一起保存；解密时仍用保存的 IV。
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         val combined = ByteArray(iv.size + ciphertext.size)
         System.arraycopy(iv, 0, combined, 0, iv.size)
