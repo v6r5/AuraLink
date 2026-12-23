@@ -240,6 +240,10 @@ export function createAdapterHandler(options = {}) {
         services.memoryImportProvider && typeof services.memoryImportProvider.import === 'function'
             ? services.memoryImportProvider
             : null;
+    // v1.4 dsh-api 转发（非契约路由；缺 provider 显式 503）
+    const dshApiProvider = services.dshApiProvider && typeof services.dshApiProvider.call === 'function'
+        ? services.dshApiProvider
+        : null;
     const memoryWriteProvider =
         services.memoryWriteProvider && typeof services.memoryWriteProvider.put === 'function'
             ? services.memoryWriteProvider
@@ -2417,6 +2421,30 @@ export function createAdapterHandler(options = {}) {
         return send(res, 200, payload);
     };
 
+    /** v1.4 dsh-api 转发：POST /dsh-api/call {namespace, method, args}；缺 provider → 503 NO_PROVIDER。 */
+    const handleDshApiCall = async (req, res, scope) => {
+        if (rejectScope(res, scope)) return;
+        if (!dshApiProvider) {
+            return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', '宿主未注入 dsh-api provider', { reason: 'NO_PROVIDER' });
+        }
+        let body;
+        try { body = await readJsonBody(req); }
+        catch (error) { return sendError(res, 400, 'VALIDATION_FAILED', error.message, { reason: error.code === 'TOO_LARGE' ? 'BODY_TOO_LARGE' : 'INVALID_BODY' }); }
+        const ns = typeof body.namespace === 'string' ? body.namespace.trim() : '';
+        const method = typeof body.method === 'string' ? body.method.trim() : '';
+        if (!ns || !method) return sendError(res, 400, 'VALIDATION_FAILED', 'namespace/method 必填', { reason: 'INVALID_BODY' });
+        const args = isPlainObject(body.args) ? body.args : {};
+        let out;
+        try { out = await dshApiProvider.call(ns, method, args); }
+        catch (error) {
+            const code = error && error.code;
+            if (code === 'gateway/lookup-unavailable') return sendError(res, 503, 'CAPABILITY_UNAVAILABLE', 'dsh-api 查找不可用', { reason: 'NO_PROVIDER' });
+            if (code === 'session/not-found') return sendError(res, 404, 'NOT_FOUND', 'dsh-api 会话不存在');
+            return sendError(res, 502, 'UPSTREAM_UNAVAILABLE', 'dsh-api 调用失败', { reason: code || 'UPSTREAM_ERROR' });
+        }
+        return send(res, 200, envelope({ result: out === undefined ? null : out }, availability('ready', [], 'dshApiProvider')));
+    };
+
     return async function adapterHandler(req, res) {
         const rawTrace = req.headers['x-trace-id'];
         const traceId =
@@ -2576,6 +2604,11 @@ export function createAdapterHandler(options = {}) {
                     return sendError(res, 400, 'VALIDATION_FAILED', 'approvalId 编码非法');
                 }
                 return handleApprovalDecision(req, res, scope, approvalId);
+            }
+
+            // 4b-dsh) dsh-api 转发（v1.4，非契约路由）
+            if (method === 'POST' && path === '/dsh-api/call') {
+                return handleDshApiCall(req, res, scope);
             }
 
             // 4b-mem-import) 记忆导入（v1.2）：POST /memories/import
