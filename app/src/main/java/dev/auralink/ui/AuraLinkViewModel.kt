@@ -233,7 +233,7 @@ data class UiState(
     val parkState: ParkState = ParkState.NotInstalled,
     val parkBusy: Boolean = false,
     val parkMessage: String? = null,
-    /** v1.3 壳→环境→详情页→三选一。 */
+    /** v1.3 壳→环境→详情页→二选一（原生 / 完整版）。 */
     val parkStage: ParkBootstrapStage = ParkBootstrapStage.SHELL,
     val parkEnvReady: Boolean = false,
     val parkEnvProgress: Int = 0,
@@ -2441,7 +2441,7 @@ class AuraLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** v1.3 三选一：单值互斥，切换只改当前值（立即使用不隐含另两项）。 */
+    /** v1.3 二选一：单值互斥，切换只改当前值（原生不隐含完整版）。 */
     fun chooseParkRoot(choice: ParkRootChoice) {
         _state.update { it.copy(parkRootChoice = choice) }
     }

@@ -40,10 +40,9 @@ data class ParkEnvironment(
     val note: String? = null
 )
 
-/** 详情页末段三选一（互斥；默认「立即使用」，不隐含基础版/完整版）。 */
+/** 详情页末段二选一（互斥；默认「原生」即立即使用，不隐含完整版内容）。 */
 enum class ParkRootChoice(val key: String, val label: String) {
-    USE_NOW("use_now", "立即使用"),
-    BASIC("basic", "基础版：常用功能与插件"),
+    USE_NOW("use_now", "原生（立即使用）"),
     FULL("full", "完整版：全部功能");
 
     companion object {

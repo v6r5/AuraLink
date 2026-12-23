@@ -3197,7 +3197,7 @@ internal fun ParkInline(
         }
     }
     Text(
-        text = "三选一互斥；「立即使用」不含基础版或完整版内容。默认「立即使用」。",
+        text = "二选一互斥：「原生」不含完整版内容，默认「原生」。",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

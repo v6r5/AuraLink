@@ -141,7 +141,7 @@ fun ParkScreen(
                 }
             }
             Text(
-                text = "三选一互斥：立即使用不包含基础版或完整版的功能与插件。默认「立即使用」。",
+                text = "二选一互斥：原生不包含完整版的功能与插件。默认「原生」。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

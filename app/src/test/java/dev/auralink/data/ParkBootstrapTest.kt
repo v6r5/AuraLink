@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** v1.3 壳 → 环境 → 三选一 纯逻辑测试。 */
+/** v1.3 壳 → 环境 → 二选一 纯逻辑测试。 */
 class ParkBootstrapTest {
 
     private val shaA = "a".repeat(64)
@@ -44,10 +44,10 @@ class ParkBootstrapTest {
     }
 
     @Test
-    fun `三选一默认立即使用，未知键回退默认`() {
+    fun `二选一默认原生，未知键回退默认`() {
         assertEquals(ParkRootChoice.USE_NOW, ParkRootChoice.DEFAULT)
         assertEquals(ParkRootChoice.USE_NOW, ParkRootChoice.byKey(null))
-        assertEquals(ParkRootChoice.BASIC, ParkRootChoice.byKey("basic"))
+        assertEquals(ParkRootChoice.USE_NOW, ParkRootChoice.byKey("basic"))
         assertEquals(ParkRootChoice.FULL, ParkRootChoice.byKey("full"))
         assertEquals(ParkRootChoice.USE_NOW, ParkRootChoice.byKey("bogus"))
     }
