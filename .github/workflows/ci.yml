@@ -1,55 +1,58 @@
-name: CI
+name: CI名称：CI：CI名称：CI名称: CI名称：CI：CI名称：CI
 
-on:
-  push:
-    branches: [main]
+on:事件:事件:
+  push:推送:
+    branches: [main]分支: [main]分支: [main]分支: [主]分支: [main]主]主]主]分支: [main]分支: [main]分支: [main]分支: [主]分支: [main]主]主]主]
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: read内容：读取
 
-concurrency:
+concurrency:并发:并发:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   contract:
-    name: 契约测试（contract-v1）
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+    name: 契约测试（contract-v1）名称：契约测试（contract-v1）
+    runs-on: ubuntu-latest运行环境：ubuntu-latest
+    steps:步骤:
+      - uses: actions/checkout@v4      - 用途: actions/checkout@v4
+      - uses: actions/setup-node@v4      - 用途：actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Run contract tests
-        run: node --test contract-v1/tests/contract.test.mjs
-      - name: Run adapter tests
+      - name: Run contract tests      - 名称：运行合约测试：运行合约测试 - 名称：运行合约测试: 运行合约测试 - 名称：运行合约测试：运行合约测试 - 名称：运行合约测试
+        run: node --test contract-v1/tests/contract.test.mjs运行：node --test contract-v1/tests/contract.test.mjs
+      - name: Run adapter tests      - 名称：运行适配器测试
         run: node --test adapters/auralink-host-adapter/test/*.test.mjs
 
-  backend:
-    name: 后端测试（backend）
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+  backend:后端:
+    name: 后端测试（backend）名称：后端测试（backend）
+    runs-on: ubuntu-latest运行环境：ubuntu-latest
+    steps:步骤:
+      - uses: actions/checkout@v4      - 用途: actions/checkout@v4
+      - uses: actions/setup-node@v4      - 用途：actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Run backend tests
-        run: node --test backend/test/*.test.mjs
+      - name: Run backend tests      - 名称：运行后端测试: 运行后端测试 - 名称：运行后端测试
+        run: node --test backend/test/*.test.mjs运行：node --test backend/test/*.test.mjs：运行 node --test backend/test/*.test.mjs：node --test backend/test/*.test.mjs运行：node --test backend/test/*.test.mjs：运行 node --test backend/test/*.test.mjs：运行 node --test backend/test/*.test.mjs：运行 node --test backend/test/*.test.mjs：运行 node --test backend/test/*.test.mjs：运行 node --test backend/test/*.test.mjs
 
   android:
-    name: Android 单元测试 + debug APK
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    name: Android 单元测试 + debug APK名称：Android 单元测试 + 调试 APK
+    runs-on: ubuntu-latest运行环境：ubuntu-latest
+    steps:步骤:
+      - uses: actions/checkout@v4      - 用途: actions/checkout@v4
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v3.2.2
+  with:
+    packages: platform-tools
+
 
       - name: Install Android SDK packages
         run: |
